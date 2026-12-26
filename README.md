@@ -127,6 +127,6 @@ To check that the small Cattr behaves like a real one, run the contract tests ag
 CATTR_TEST_SERVER=http://localhost:8080 CATTR_TEST_EMAIL=ana@example.org CATTR_TEST_PASSWORD=secret node --test test/contract.test.js
 ```
 
-Tested with Cattr 4.5.0. This project is not affiliated with Cattr.
+Tested with Cattr 4.5.0 on MariaDB, MySQL and Percona. This project is not affiliated with Cattr.
 
 [MIT License](./LICENSE)
