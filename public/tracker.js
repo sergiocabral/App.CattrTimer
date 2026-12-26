@@ -361,12 +361,16 @@ export class Tracker extends EventTarget {
         await new Promise((resolve) => setTimeout(resolve, 200 + 400 * Math.random()));
         return this.#deliver(click, await this.#marks(), tries - 1);
       }
-      if (error.kind !== 'refused') throw error;
-      const { type, taskId } = click;
-      const { code, reason } = error;
-      this.#tell({ type: 'refused', click: type, taskId, code, reason });
+      this.#tellRefusal(click.type, click.taskId, error);
       return this.#marks();
     }
+  }
+
+  /** Cattr would refuse it again. The person has to know, and what comes after goes on. */
+  #tellRefusal(click, taskId, error) {
+    if (error.kind !== 'refused') throw error;
+    const { code, reason } = error;
+    this.#tell({ type: 'refused', click, taskId, code, reason });
   }
 
   /** Another try may end the same way, and once is enough for the person. */
@@ -439,13 +443,18 @@ export class Tracker extends EventTarget {
     const marks = await this.#marks(); // With what another device may have started at the same moment.
     const order = (mark) => this.#clickOf(mark) ?? mark.startedAt;
     marks.sort((a, b) => order(a) - order(b) || (a.id === mine.id) - (b.id === mine.id));
-    const ended = marks.filter(({ taskId }) => taskId !== marks.at(-1).taskId);
-    for (const mark of ended) {
+    const left = marks.filter(({ taskId }) => taskId === marks.at(-1).taskId);
+    for (const mark of marks.filter((one) => !left.includes(one))) {
       const next = marks.slice(marks.indexOf(mark) + 1).filter(({ taskId }) => taskId !== mark.taskId);
       const end = Math.min(...next.map(({ startedAt }) => startedAt - GAP));
-      await this.#end(mark, mark.id === mine.id ? Math.min(end, until) : end);
+      try {
+        await this.#end(mark, mark.id === mine.id ? Math.min(end, until) : end);
+      } catch (error) {
+        this.#tellRefusal('stop', mark.taskId, error);
+        left.push(mark);
+      }
     }
-    return marks.filter((mark) => !ended.includes(mark));
+    return left;
   }
 
   async #stop(click, marks) {

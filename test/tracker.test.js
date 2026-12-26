@@ -509,6 +509,35 @@ test('a task that Cattr refuses to record goes on running', async (t) => {
   assert.deepEqual([browser.running, cattr.history(clock.zero)], [[], [[1, 0, 60]]]);
 });
 
+test('with one task at a time, a record that Cattr refuses does not hold the tasks that come after', async (t) => {
+  const { cattr, clock, browser } = await setup(t, { simultaneous: false });
+  await browser.tracker.start(1);
+  clock.pass(600);
+  // The person is not in that project anymore.
+  cattr.trouble = (path, body) =>
+    path === 'time-intervals/create' && body.task_id === 1 ? [403, 'authorization.forbidden'] : undefined;
+  await browser.tracker.start(2);
+  const refused = {
+    type: 'refused',
+    click: 'stop',
+    taskId: 1,
+    code: 'authorization.forbidden',
+    reason: 'Trouble',
+  };
+  assert.deepEqual([browser.running, browser.notices], [[1, 2], [refused]]);
+  clock.pass(600);
+  await browser.tracker.start(3);
+  assert.deepEqual([browser.running, browser.notices], [[1, 3], [refused]]);
+  clock.pass(600);
+  await browser.tracker.stop([1, 3]);
+  await browser.tracker.drop(1);
+  assert.deepEqual([browser.running, browser.notices], [[], []]);
+  assert.deepEqual(cattr.history(clock.zero), [
+    [2, 600, 1197],
+    [3, 1200, 1800],
+  ]);
+});
+
 test('a task closed in the panel while it runs keeps its name and stops', async (t) => {
   const { cattr, clock, browser } = await setup(t);
   await browser.tracker.start(1);
