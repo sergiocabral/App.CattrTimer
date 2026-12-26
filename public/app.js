@@ -1,5 +1,5 @@
 import { $, browser, text, translate } from './dom.js';
-import { findServer, isLocal, serverAddress, signIn } from './cattr.js';
+import { findServer, isPrivate, serverAddress, signIn } from './cattr.js';
 import { Store } from './store.js';
 import { SECOND } from './time.js';
 import { openTimer } from './timer.js';
@@ -21,6 +21,7 @@ const REFUSALS = {
   too_many_requests: text.tooMany,
 };
 
+/** Texts and links to show, one after the other. */
 async function explain(error, typed) {
   if (error instanceof TypeError) return text.badAddress;
   if (error.code in REFUSALS) return REFUSALS[error.code];
@@ -29,15 +30,23 @@ async function explain(error, typed) {
   return error.kind === 'denied' ? text.blocked : error.reason;
 }
 
-/** What the browser may have to do with it. Only a page with https has these limits. */
+/** Opening the address tells more: a wrong name, a certificate that the browser does not trust, a VPN that is off. */
 async function whyNoAnswer(address) {
-  if (location.protocol !== 'https:' || /\/\/(localhost|\[::1\]|127\.)/.test(address)) return text.noServer;
+  const link = Object.assign(document.createElement('a'), {
+    href: address,
+    target: '_blank',
+    textContent: address,
+  });
+  const [before, after] = text.noServer.split('#');
+  const reason = [before, link, after];
+  // What the browser may have to do with it. Only a page with https has these limits.
+  if (location.protocol !== 'https:' || /\/\/(localhost|\[::1\]|127\.)/.test(address)) return reason;
   const [network, chrome] = await Promise.all(['local-network', 'local-network-access'].map(permission));
-  const near = isLocal(address) || new URL(address).hostname.endsWith('.local');
+  const near = isPrivate(address) || new URL(address).hostname.endsWith('.local');
   // Only Chrome and Edge, which know the second name too, let the page reach a local server without https.
   if (address.startsWith('http:') && !(chrome && near)) return text.needsHttps;
   const allowed = (network ?? chrome ?? 'granted') === 'granted';
-  return allowed ? text.noServer : `${text.noServer} ${text.localNetwork}`;
+  return allowed ? reason : [...reason, ` ${text.localNetwork}`];
 }
 
 /** What the person answered about something that the browser asks, or nothing if this browser does not know it. */
@@ -92,7 +101,7 @@ function showSignIn(message) {
       form.hidden = true;
       open(session);
     } catch (error) {
-      $('.error', form).textContent = await explain(error, form.server.value);
+      $('.error', form).replaceChildren(...[await explain(error, form.server.value)].flat());
       wrong.focus();
       if (wrong === form.password) wrong.select();
     } finally {

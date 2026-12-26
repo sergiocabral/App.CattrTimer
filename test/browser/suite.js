@@ -138,11 +138,12 @@ export function suite(engine) {
         ['https://cattr.example.org', 'Is your Cattr in a local network or behind a VPN?'],
         // Only Chrome and Edge make an exception for the local network, if the person allows it.
         ['192.168.0.10', engine === 'chromium' ? 'Is your Cattr in a local network' : 'This page uses https'],
-        ['127.0.0.1:9', /^No answer from this address.*in this browser\.$/],
+        ['127.0.0.1:9', /^No answer from http:\/\/127\.0\.0\.1:9\. .*in this browser\.$/],
       ]) {
         await enter(page, { address: server });
         await page.locator('#sign-in .error').filter({ hasText: words }).waitFor();
       }
+      await page.locator('#sign-in .error a[href="http://127.0.0.1:9"][target=_blank]').waitFor();
     });
 
     test('without https, two windows do each click once too', async (t) => {

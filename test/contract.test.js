@@ -79,6 +79,7 @@ test('an address with http is also tried with https, without waiting for one aft
   asked.length = 0;
   await assert.rejects(findServer('http://localhost:8080'), { kind: 'offline' });
   assert.deepEqual(asked, ['http://localhost:8080/api/status'], 'nobody has https in their own computer');
+  assert.equal(await findServer('cattr.lan'), 'https://cattr.lan', 'a name of the local network may have it');
 });
 
 test('an address without http or https is taken as https, except in the local network', () => {
@@ -90,6 +91,11 @@ test('an address without http or https is taken as https, except in the local ne
     '192.168.0.10': 'http://192.168.0.10',
     '172.20.1.5:81': 'http://172.20.1.5:81',
     '172.200.1.5': 'https://172.200.1.5',
+    'cattr.lan:8080': 'http://cattr.lan:8080',
+    'NAS/cattr': 'http://nas/cattr',
+    'https://nas': 'https://nas',
+    'lan.example.org': 'https://lan.example.org',
+    'localhost.example.org': 'https://localhost.example.org',
   };
   for (const [typed, address] of Object.entries(addresses)) assert.equal(serverAddress(typed), address);
 });

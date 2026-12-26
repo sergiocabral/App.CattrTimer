@@ -13,7 +13,7 @@ const en = {
   privacy: 'Your browser talks directly to your Cattr, and the password is not kept.',
   sourceCode: 'Source code',
   badAddress: 'This address is not valid.',
-  noServer: 'No answer from this address. Check that it opens your Cattr panel in this browser.',
+  noServer: 'No answer from #. Check that it opens your Cattr panel in this browser.',
   localNetwork:
     'Is your Cattr in a local network or behind a VPN? Then the browser has to let this page reach it: look at the permissions of the site.',
   notCattr: 'This address answers, but it is not a Cattr server.',
@@ -158,7 +158,7 @@ const pt = {
   privacy: 'Seu navegador fala direto com o seu Cattr, e a senha não fica guardada.',
   sourceCode: 'Código-fonte',
   badAddress: 'Esse endereço não é válido.',
-  noServer: 'Esse endereço não respondeu. Confira se ele abre o painel do Cattr neste navegador.',
+  noServer: '# não respondeu. Confira se esse endereço abre o painel do Cattr neste navegador.',
   localNetwork:
     'O seu Cattr fica numa rede local ou atrás de uma VPN? Então o navegador precisa deixar esta página chegar a ele: veja as permissões do site.',
   notCattr: 'Esse endereço responde, mas não é um servidor Cattr.',

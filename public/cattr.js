@@ -4,7 +4,11 @@ import { SECOND } from './time.js';
 
 const PATIENCE = 15 * SECOND;
 const GONE = ['interval_already_deleted', 'page_not_found'];
-const LOCAL = /^(localhost|\[::1\]|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i;
+/** The own computer and the numbers of the local networks. */
+const PRIVATE = /^(localhost$|\[::1\]|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+/** The names that only exist inside a network. No public address ends like them. */
+const INTERNAL =
+  /^[^.]+$|\.(local|localhost|localdomain|intranet|internal|private|corp|home|lan|home\.arpa)$/;
 const DAY = 86_400 * SECOND;
 
 /**
@@ -67,21 +71,22 @@ async function request(server, path, { token, body } = {}) {
   throw new CattrError(status >= 500 ? 'failed' : 'refused', error);
 }
 
-export const isLocal = (address) => LOCAL.test(address.replace(/^https?:\/\//i, ''));
+export const isPrivate = (address) => PRIVATE.test(new URL(address).hostname);
 
 /** The base address of what the person typed. Without https:// or http://, only a local server gets http. */
 export function serverAddress(text) {
   const typed = text.trim();
   if (/\s/.test(typed)) throw new TypeError('Invalid address'); // Some browsers take it for a name.
-  const scheme = isLocal(typed) ? 'http' : 'https';
-  const url = new URL(/^https?:\/\//i.test(typed) ? typed : `${scheme}://${typed}`);
+  const complete = /^https?:\/\//i.test(typed);
+  const url = new URL(complete ? typed : `https://${typed}`);
+  if (!complete && (PRIVATE.test(url.hostname) || INTERNAL.test(url.hostname))) url.protocol = 'http:';
   return (url.origin + url.pathname).replace(/\/+$/, '').replace(/\/api$/, '');
 }
 
 /** Finds the server, even if the address came with the page of the panel that was open or without the s of https. */
 export async function findServer(text) {
   const typed = serverAddress(text);
-  const secure = isLocal(typed) ? typed : typed.replace(/^http:/, 'https:');
+  const secure = isPrivate(typed) ? typed : typed.replace(/^http:/, 'https:');
   const places = new Set([typed, secure].flatMap((address) => [address, new URL(address).origin]));
   // All at once, because a place without an answer takes long.
   const checks = [...places].map(async (server) => {
