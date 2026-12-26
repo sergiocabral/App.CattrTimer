@@ -14,6 +14,8 @@ const en = {
   sourceCode: 'Source code',
   badAddress: 'This address is not valid.',
   noServer: 'No answer from this address. Check the address and your connection.',
+  localNetwork:
+    'Is your Cattr in a local network or behind a VPN? Then the browser has to let this page reach it: look at the permissions of the site.',
   notCattr: 'This address answers, but it is not a Cattr server.',
   needsHttps: 'This page uses https, so the browser only lets it talk to a Cattr that uses https too.',
   wrongPassword: 'Wrong e-mail or password.',
@@ -150,6 +152,8 @@ const pt = {
   sourceCode: 'Código-fonte',
   badAddress: 'Esse endereço não é válido.',
   noServer: 'Esse endereço não respondeu. Confira o endereço e a sua conexão.',
+  localNetwork:
+    'O seu Cattr fica numa rede local ou atrás de uma VPN? Então o navegador precisa deixar esta página chegar a ele: veja as permissões do site.',
   notCattr: 'Esse endereço responde, mas não é um servidor Cattr.',
   needsHttps:
     'Esta página usa https. Por isso, o navegador só a deixa falar com um Cattr que também use https.',

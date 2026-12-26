@@ -1,5 +1,5 @@
 import { $, browser, text, translate } from './dom.js';
-import { findServer, serverAddress, signIn } from './cattr.js';
+import { findServer, isLocal, serverAddress, signIn } from './cattr.js';
 import { Store } from './store.js';
 import { openTimer } from './timer.js';
 
@@ -19,19 +19,39 @@ const REFUSALS = {
   too_many_requests: text.tooMany,
 };
 
-function explain(error, address) {
+async function explain(error, typed) {
   if (error instanceof TypeError) return text.badAddress;
   if (error.code in REFUSALS) return REFUSALS[error.code];
-  if (error.kind === 'offline') return mixed(address) ? text.needsHttps : text.noServer;
+  if (error.kind === 'offline') return whyNoAnswer(serverAddress(typed));
   if (error.kind === 'failed') return text.serverTrouble;
   return error.kind === 'denied' ? text.blocked : error.reason;
 }
 
-/** Most browsers do not let a page with https reach a server without it. The same computer is an exception. */
-function mixed(address) {
-  const { protocol, hostname } = new URL(serverAddress(address));
-  const sameComputer = /^(localhost|\[::1\]|127\.)/.test(hostname);
-  return location.protocol === 'https:' && protocol === 'http:' && !sameComputer;
+/** What the browser may have to do with it. Only a page with https has these limits. */
+async function whyNoAnswer(address) {
+  if (location.protocol !== 'https:' || /\/\/(localhost|\[::1\]|127\.)/.test(address)) return text.noServer;
+  const [network, chrome] = await Promise.all(['local-network', 'local-network-access'].map(permission));
+  // Only Chrome and Edge, which know the second name too, let the page reach a local server without https.
+  if (address.startsWith('http:') && !(chrome && isLocal(address))) return text.needsHttps;
+  const allowed = (network ?? chrome ?? 'granted') === 'granted';
+  return allowed ? text.noServer : `${text.noServer} ${text.localNetwork}`;
+}
+
+/** What the person answered about something that the browser asks, or nothing if this browser does not know it. */
+async function permission(name) {
+  try {
+    return (await navigator.permissions.query({ name })).state;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Without access, the names of the tasks and the hours do not stay here. The clicks that Cattr does not have yet do. */
+function forgetTasks() {
+  const names = /:(tasks|others|projects|reading|simultaneous|last)$/;
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(`${APP}:`) && names.test(key)) localStorage.removeItem(key);
+  }
 }
 
 function showSignIn(message) {
@@ -69,7 +89,7 @@ function showSignIn(message) {
       form.hidden = true;
       open(session);
     } catch (error) {
-      $('.error', form).textContent = explain(error, form.server.value);
+      $('.error', form).textContent = await explain(error, form.server.value);
       wrong.focus();
       if (wrong === form.password) wrong.select();
     } finally {

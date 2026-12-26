@@ -100,9 +100,11 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 3. Browsers may suspend a page that stays hidden for long, and then the beeps do not play. Prefer the small window or the installed app.
 4. Browsers only let a page make sounds after a click in it. Starting a task is enough.
 5. A task started in the official desktop app does not show as running here. Its time shows up after that app sends it. If the server accepts one record at a time, use only one of the two apps at a time: Cattr refuses what the other one sends about the same moment.
-6. A page with https cannot talk to a Cattr without it. A page from `localhost` can.
-7. After changing the time zone of the company in the panel, restart Cattr. Until then it answers with the wrong times, and the app does not start tasks.
-8. To correct a record, use the Cattr panel.
+6. A page with https only talks to a Cattr with https. A page from `localhost` talks to any.
+7. If your Cattr is in a local network or behind a VPN and the page is not, the browser may ask for your permission to reach it.
+8. Each click is worth the time of the device where you gave it. Keep their clocks right.
+9. After changing the time zone of the company in the panel, restart Cattr. Until then it answers with the wrong times, and the app does not start tasks.
+10. To correct a record, use the Cattr panel.
 
 ## Serving other people
 

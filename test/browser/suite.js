@@ -132,8 +132,10 @@ export function suite(engine) {
       await page.goto('https://timer.example.org/');
       for (const [server, words] of [
         ['http://cattr.example.org', 'This page uses https'],
-        ['https://cattr.example.org', 'No answer from this address'],
-        ['192.168.0.10', 'This page uses https'],
+        ['https://cattr.example.org', 'Is your Cattr in a local network or behind a VPN?'],
+        // Only Chrome and Edge make an exception for the local network, if the person allows it.
+        ['192.168.0.10', engine === 'chromium' ? 'Is your Cattr in a local network' : 'This page uses https'],
+        ['127.0.0.1:9', 'No answer from this address. Check the address and your connection.'],
       ]) {
         await enter(page, { address: server });
         await page.locator('#sign-in .error').filter({ hasText: words }).waitFor();

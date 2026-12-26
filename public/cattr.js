@@ -66,11 +66,13 @@ async function request(server, path, { token, body } = {}) {
   throw new CattrError(status >= 500 ? 'failed' : 'refused', error);
 }
 
+export const isLocal = (address) => LOCAL.test(address.replace(/^https?:\/\//i, ''));
+
 /** The base address of what the person typed. Without https:// or http://, only a local server gets http. */
 export function serverAddress(text) {
   const typed = text.trim();
   if (/\s/.test(typed)) throw new TypeError('Invalid address'); // Some browsers take it for a name.
-  const scheme = LOCAL.test(typed) ? 'http' : 'https';
+  const scheme = isLocal(typed) ? 'http' : 'https';
   const url = new URL(/^https?:\/\//i.test(typed) ? typed : `${scheme}://${typed}`);
   return (url.origin + url.pathname).replace(/\/+$/, '').replace(/\/api$/, '');
 }
@@ -78,7 +80,7 @@ export function serverAddress(text) {
 /** Finds the server, even if the address came with the page of the panel that was open or without the s of https. */
 export async function findServer(text) {
   const typed = serverAddress(text);
-  const secure = LOCAL.test(new URL(typed).hostname) ? typed : typed.replace(/^http:/, 'https:');
+  const secure = isLocal(typed) ? typed : typed.replace(/^http:/, 'https:');
   const places = new Set([typed, secure].flatMap((address) => [address, new URL(address).origin]));
   // All at once, because a place without an answer takes long.
   const checks = [...places].map(async (server) => {
