@@ -1,0 +1,22 @@
+{
+  "name": "app-cattrtimer",
+  "version": "1.0.0",
+  "description": "A web timer for Cattr that runs several tasks at the same time",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test \"test/*.test.js\"",
+    "test:browser": "node --test \"test/browser/*.test.js\"",
+    "format": "prettier --write .",
+    "verify": "prettier --check . && npm test"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1",
+    "prettier": "3.10.3"
+  }
+}
