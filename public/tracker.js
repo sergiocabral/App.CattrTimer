@@ -11,8 +11,9 @@ const covers = ({ at, since = 0 }, { startedAt }) => startedAt <= Math.max(at, s
 
 /**
  * Which tasks are running and for how long. The marks in Cattr are what all the devices share. A click counts on
- * the screen right away and waits in the outbox until it gets there, with the time when it was given. The store has
- * all that is known, so that the windows of a browser always show the same and the app opens without connection.
+ * the screen right away and waits in the outbox, with the time when it was given, until Cattr has it and a reading
+ * shows it. The store has all that is known, so that the windows of a browser always show the same and the app opens
+ * without connection.
  */
 export class Tracker extends EventTarget {
   online = true;
@@ -22,7 +23,7 @@ export class Tracker extends EventTarget {
   #now;
   #lock;
   #asked;
-  #sent = new Set();
+  #listing;
   #current = Promise.resolve();
   #next;
 
@@ -69,25 +70,33 @@ export class Tracker extends EventTarget {
   }
 
   start(taskId, at = this.#now()) {
+    this.#forgetRefusals(taskId);
     this.#store.add('outbox', { type: 'start', taskId, at: toSecond(at) });
     this.#changed();
     return this.sync();
   }
 
-  stop(taskIds, at = this.#now()) {
+  /** With `drop`, their time is not recorded. */
+  stop(taskIds, at = this.#now(), { drop } = {}) {
     const { running } = this.state();
     for (const taskId of taskIds) {
+      this.#forgetRefusals(taskId);
       // The clock of the device that started the task may be ahead of this one.
       const since = running.get(taskId)?.startedAt;
-      if (since) this.#store.add('outbox', { type: 'stop', taskId, at: toSecond(at), since });
+      if (since) this.#store.add('outbox', { type: 'stop', taskId, at: toSecond(at), since, drop });
     }
     this.#changed();
     return this.sync();
   }
 
+  /** The way out of a run whose record Cattr refuses. */
+  drop(taskId) {
+    return this.stop([taskId], undefined, { drop: true });
+  }
+
   /** The clicks that have not reached Cattr yet. */
   get #clicks() {
-    return this.#store.list('outbox').filter(([key]) => !this.#sent.has(key));
+    return this.#store.list('outbox').filter(([, { sent }]) => !sent);
   }
 
   get waiting() {
@@ -108,7 +117,7 @@ export class Tracker extends EventTarget {
     const stop = (click) => {
       const run = running.get(click.taskId);
       if (!run || !covers(click, run)) return;
-      count(click.taskId, run.startedAt, click.at);
+      if (!click.drop) count(click.taskId, run.startedAt, click.at);
       running.delete(click.taskId);
     };
 
@@ -130,15 +139,15 @@ export class Tracker extends EventTarget {
     return { running, seconds, total: [...seconds.values()].reduce((sum, time) => sum + time, 0) };
   }
 
-  /** Reads the list of tasks and all the rest. */
+  /** Reads the list of tasks and all the rest. Returns whether everything came. */
   async load() {
-    await this.#attempt(async () => this.#store.set('tasks', await this.#cattr.tasks()));
-    await this.sync();
-    await this.#attempt(async () => {
-      const taken = this.#reading.marks[0] ?? (await this.#cattr.lastRecord());
-      if (taken) await this.#askAboutOverlap(taken);
-    });
+    this.#listing = this.#attempt(async () => this.#store.set('tasks', await this.#cattr.tasks()));
+    const [listed, synced] = await Promise.all([this.#listing, this.sync()]);
+    // With an old reading, the question would be about a time that is not taken anymore.
+    const asked = synced && (await this.#attempt(() => this.#askAboutOverlap()));
+    this.online = listed && asked;
     this.#changed();
+    return this.online;
   }
 
   async loadProjects() {
@@ -181,13 +190,14 @@ export class Tracker extends EventTarget {
     }
   }
 
-  /** Sends the clicks and reads what is running. Calls during a turn share the next one. */
+  /** Sends the clicks and reads what is running. Calls during a turn share the next one. Returns whether it worked. */
   sync() {
     this.#next ??= this.#current.then(async () => {
       this.#next = undefined;
       this.#current = this.#attempt(() => this.#exchange());
-      await this.#current;
+      const worked = await this.#current;
       this.#changed();
+      return worked;
     });
     return this.#next;
   }
@@ -196,17 +206,21 @@ export class Tracker extends EventTarget {
     try {
       await job();
       this.online = true;
+      return true;
     } catch (error) {
       if (!error.kind) console.error(error);
       if (error.kind === 'denied') this.dispatchEvent(new Event('denied'));
       else this.online = false;
+      return false;
     }
   }
 
   async #exchange() {
-    if (this.waiting) await this.#lock(() => this.#send());
+    const failure = this.waiting && (await this.#lock(() => this.#send()));
     const at = this.#now();
     const day = startOfDay(at);
+    // What was delivered until now is in this reading. What another window delivers meanwhile waits for the next one.
+    const delivered = this.#store.list('outbox').filter(([, { sent }]) => sent);
     const [marks, totals] = await Promise.all([
       this.#cattr.marks(),
       this.#cattr.totals(day, startOfDay(day, 1) - SECOND),
@@ -219,17 +233,18 @@ export class Tracker extends EventTarget {
     if (!later) this.#store.set('reading', { at, marks, totals: { day, seconds } });
 
     // Only now, with their result known in every window, the clicks can go.
-    for (const key of this.#sent) this.#store.set(key);
-    this.#sent.clear();
+    for (const [key] of delivered) this.#store.set(key);
     for (const [key, since] of this.#store.list('own')) {
       const known = marks.some(({ id }) => key === `own.${id}`);
       if (!known && this.#now() - since > DAY) this.#store.set(key);
     }
     await this.#nameOthers(seconds.map(([taskId]) => taskId));
+    if (failure) throw failure;
   }
 
   /** Finds out what the tasks with time today that are not in the list are called. */
   async #nameOthers(withTime) {
+    await this.#listing;
     const open = new Set(this.tasks.map(({ id }) => id));
     const others = this.others.filter(({ id }) => withTime.includes(id) && !open.has(id));
     const missing = withTime.filter((id) => !open.has(id) && !others.some((task) => task.id === id));
@@ -244,13 +259,31 @@ export class Tracker extends EventTarget {
     this.#store.set('others', others.length ? others : undefined);
   }
 
+  /**
+   * Delivers the clicks in order. If Cattr fails with one of them again, the ones of the other tasks go on without it,
+   * and the failure is returned. What happens to each click is stored right away: this window may close at any moment.
+   */
   async #send() {
     const clicks = this.#clicks; // Another window may have sent them while this one waited.
     let marks = clicks.length ? await this.#cattr.marks() : [];
+    const stuck = new Set();
+    let failure;
     for (const [key, click] of clicks) {
-      marks = await this.#deliver(click, marks);
-      this.#sent.add(key);
+      if (stuck.has(click.taskId)) continue;
+      this.#store.set(key, { ...click, tried: true });
+      try {
+        marks = await this.#deliver(click, marks);
+        this.#store.set(key, { ...click, sent: true });
+      } catch (error) {
+        if (error.kind !== 'failed') throw error;
+        this.#store.set(key, { ...click, tried: true, failed: true });
+        if (!click.failed) throw error;
+        failure = error;
+        stuck.add(click.taskId);
+        marks = await this.#cattr.marks();
+      }
     }
+    return failure;
   }
 
   /**
@@ -268,28 +301,35 @@ export class Tracker extends EventTarget {
       }
       if (error.kind !== 'refused') throw error;
       const { type, taskId } = click;
-      this.#store.add('notices', {
-        type: 'refused',
-        click: type,
-        taskId,
-        code: error.code,
-        reason: error.reason,
-      });
+      const { code, reason } = error;
+      this.#store.add('notices', { type: 'refused', click: type, taskId, code, reason });
       return this.#cattr.marks();
     }
   }
 
-  async #start({ taskId, at }, marks) {
-    const running = marks.find((mark) => mark.taskId === taskId && mark.startedAt <= at);
-    if (running) {
-      if (running.startedAt === at) this.#own(running);
-      return marks;
+  /** The person is trying again, and what Cattr said the last time does not matter anymore. */
+  #forgetRefusals(taskId) {
+    for (const [key, notice] of this.#store.list('notices')) {
+      if (notice.type === 'refused' && notice.taskId === taskId) this.#store.set(key);
     }
-    const mark = await this.#mark(taskId, at);
-    this.#own(mark);
+  }
+
+  async #start({ taskId, at, tried }, marks) {
+    // It may be running already: another device started it, or the answer to a first try got lost.
+    const found = marks.find((mark) => mark.taskId === taskId && mark.startedAt <= at + TOLERANCE);
+    if (!found && tried && (await this.#hasEnded(taskId, at))) return marks;
+    const mark = found ?? (await this.#mark(taskId, at));
+    if (mark.startedAt >= at) this.#own(mark);
     const together = marks.some((other) => other.taskId !== taskId);
     if (together || this.simultaneous === undefined) await this.#askAboutOverlap(mark);
-    return this.simultaneous === false ? this.#leaveOne() : [...marks, mark];
+    if (this.simultaneous === false && (together || !found)) return this.#leaveOne();
+    return found ? marks : [...marks, mark];
+  }
+
+  /** Whether the run of this click came and went: it reached Cattr in a first try, and another device stopped it. */
+  async #hasEnded(taskId, at) {
+    const records = await this.#cattr.records(at, at + TOLERANCE);
+    return records.some((record) => record.taskId === taskId && record.from >= at);
   }
 
   /** Right after a stop, the record of the task is where the mark would be. A few seconds later it fits. */
@@ -308,8 +348,10 @@ export class Tracker extends EventTarget {
   }
 
   /** The answer is good for a while: it only changes if someone changes the server. */
-  async #askAboutOverlap(taken) {
+  async #askAboutOverlap(mark) {
     if (this.#now() - this.#asked < 10 * MINUTE) return;
+    const taken = mark ?? this.#reading.marks[0] ?? (await this.#cattr.lastRecord());
+    if (!taken) return;
     this.#store.set('simultaneous', await this.#cattr.acceptsOverlap(taken));
     this.#asked = this.#now();
   }
@@ -331,7 +373,8 @@ export class Tracker extends EventTarget {
     if (!ended.length) return marks;
     const [first, ...repeated] = ended;
     for (const mark of repeated) await this.#cattr.remove(mark.id);
-    for (const piece of splitByDay(first.startedAt, click.at)) await this.#record(click.taskId, piece);
+    const pieces = click.drop ? [] : splitByDay(first.startedAt, click.at);
+    for (const piece of pieces) await this.#record(click.taskId, piece);
     await this.#cattr.remove(first.id);
     return marks.filter((mark) => !ended.includes(mark));
   }

@@ -41,11 +41,21 @@ export class Clock {
   }
 }
 
+/** A lock like the one of the browser, for the windows that share a storage. */
+export function windowLock() {
+  let last = Promise.resolve();
+  return (job) => {
+    const turn = last.then(job);
+    last = turn.catch(() => {});
+    return turn;
+  };
+}
+
 /** Another browser of the same person: its own memory, the same Cattr. */
-export async function device(cattr, clock, storage = new MemoryStorage()) {
+export async function device(cattr, clock, storage = new MemoryStorage(), lock = undefined) {
   const session = await signIn(cattr.address, 'ana@example.org', 'secret');
   const store = new Store(storage, 'test');
-  const tracker = new Tracker({ cattr: new Cattr(session), store, now: clock.now });
+  const tracker = new Tracker({ cattr: new Cattr(session), store, now: clock.now, lock });
   const events = [];
   tracker.addEventListener('denied', () => events.push('denied'));
   await tracker.load();

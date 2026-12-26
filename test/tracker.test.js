@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { SECOND, startOfDay } from '../public/time.js';
 import { startCattr } from './cattr-server.js';
-import { Clock, device } from './helpers.js';
+import { Clock, MemoryStorage, device, windowLock } from './helpers.js';
 
 async function setup(t, options, clock = new Clock()) {
   const cattr = await startCattr(options);
@@ -578,4 +578,175 @@ test('a task with time today keeps its name after it is closed in the panel', as
   clock.pass(24 * 3600);
   await browser.tracker.sync();
   assert.deepEqual(browser.tracker.others, [], 'another day, another list');
+});
+
+const isMark = (path, body) => path === 'time-intervals/create' && Boolean(body.mouse_fill);
+const isRecord = (path, body) => path === 'time-intervals/create' && !body.mouse_fill && body.task_id !== 0;
+
+for (const [what, trouble] of [
+  ['the answer got lost', (path, body) => (isMark(path, body) ? 'lose' : undefined)],
+  ['the reading after it failed', (path) => (path === 'time/tasks' ? 'drop' : undefined)],
+]) {
+  test(`a start that reached Cattr is not given again when ${what} and the app closed`, async (t) => {
+    const { cattr, clock, browser: phone } = await setup(t);
+    const computer = await device(cattr, clock);
+    cattr.trouble = trouble;
+    await phone.tracker.start(1);
+    cattr.trouble = () => undefined;
+    clock.pass(1800);
+    await computer.tracker.sync();
+    await computer.tracker.stop([1]);
+    clock.pass(5 * 3600);
+    const again = await device(cattr, clock, phone.storage);
+    await computer.tracker.sync();
+    assert.deepEqual([again.running, computer.running, again.tracker.waiting], [[], [], 0]);
+    assert.deepEqual(cattr.history(clock.zero), [[1, 0, 1800]]);
+    assert.equal(again.seconds(1), 1800);
+  });
+}
+
+test('a click without connection still goes hours later', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  await browser.tracker.start(1);
+  clock.pass(60);
+  await browser.tracker.stop([1]);
+  clock.pass(60);
+  cattr.trouble = () => 'drop';
+  await browser.tracker.start(1);
+  await browser.tracker.sync();
+  cattr.trouble = () => undefined;
+  clock.pass(3600);
+  const again = await device(cattr, clock, browser.storage);
+  assert.deepEqual([again.running, again.seconds(1)], [[1], 60 + 3600]);
+});
+
+const once = (when, trouble) => {
+  let times = 1;
+  return (path, body) => (when(path, body) && times-- > 0 ? trouble : undefined);
+};
+for (const [what, trouble] of [
+  ['the answer to the mark gets lost', once(isMark, 'lose')],
+  ['the check of the server fails', once((path, body) => body.task_id === 0, 'drop')],
+  ['the stop of the other task fails', once(isRecord, 'drop')],
+  ['the answer to that stop gets lost', once(isRecord, 'lose')],
+]) {
+  test(`on a server that runs one task at a time, a start is finished even if ${what}`, async (t) => {
+    const { cattr, clock, browser } = await setup(t, { simultaneous: false });
+    const { tracker } = browser;
+    await tracker.start(1);
+    clock.pass(600);
+    cattr.trouble = trouble;
+    await tracker.start(2);
+    await tracker.sync();
+    assert.deepEqual([browser.running, tracker.simultaneous], [[2], false]);
+    clock.pass(60);
+    await tracker.stop([2]);
+    assert.deepEqual(cattr.history(clock.zero), [
+      [1, 0, 597],
+      [2, 600, 660],
+    ]);
+    assert.deepEqual(browser.notices, []);
+  });
+}
+
+test('a start whose answer got lost leaves one mark, which belongs to this browser', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  await browser.tracker.start(1);
+  clock.pass(60);
+  await browser.tracker.stop([1]);
+  // The record is where the mark would be, and the start moves a few seconds.
+  cattr.trouble = (path, body) => (isMark(path, body) && !taken(cattr, body) ? 'lose' : undefined);
+  await browser.tracker.start(1);
+  cattr.trouble = () => undefined;
+  await browser.tracker.sync();
+  assert.equal(cattr.history(clock.zero).length, 2);
+  assert.equal(browser.tracker.state().running.get(1).own, true);
+});
+
+const taken = (cattr, body) =>
+  cattr.records.some(
+    ({ removed, from, to }) => !removed && from <= Date.parse(body.end_at) && to >= Date.parse(body.start_at),
+  );
+
+test('one window does not repeat what another one has already delivered', async (t) => {
+  const cattr = await startCattr();
+  t.after(() => cattr.close());
+  const clock = new Clock();
+  const [storage, lock] = [new MemoryStorage(), windowLock()];
+  const [a, b] = [await device(cattr, clock, storage, lock), await device(cattr, clock, storage, lock)];
+  // The first window delivers a start and a stop, and its reading takes long.
+  let release;
+  cattr.hold = (path) => path === 'time/tasks' && new Promise((resolve) => (release = resolve));
+  a.tracker.start(1);
+  clock.pass(60);
+  const stopped = a.tracker.stop([1]);
+  while (!release) await new Promise((resolve) => setTimeout(resolve, 5));
+  cattr.hold = () => undefined;
+  cattr.requests.length = 0;
+  await b.tracker.sync();
+  const written = cattr.requests.filter(({ path }) => /create|remove/.test(path));
+  assert.deepEqual(written, []);
+  release();
+  await stopped;
+  assert.deepEqual([a.running, b.running, cattr.history(clock.zero)], [[], [], [[1, 0, 60]]]);
+  assert.equal(a.store.list('outbox').length, 0);
+});
+
+test('a click that Cattr cannot handle does not hold the ones of other tasks for long', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  cattr.trouble = (path, body) => (isMark(path, body) && body.task_id === 1 ? 500 : undefined);
+  await Promise.all([browser.tracker.start(1), browser.tracker.start(2)]);
+  assert.deepEqual([cattr.records, browser.tracker.waiting], [[], 2], 'the order matters at first');
+  await browser.tracker.sync();
+  assert.deepEqual(cattr.history(clock.zero), [[2, -2, -1]]);
+  assert.deepEqual([browser.tracker.waiting, browser.tracker.online, browser.running], [1, false, [1, 2]]);
+  cattr.trouble = () => undefined;
+  await browser.tracker.sync();
+  assert.deepEqual([browser.tracker.waiting, browser.tracker.online, browser.running], [0, true, [1, 2]]);
+});
+
+test('a run that Cattr refuses to record can be dropped, and is refused only once on the screen', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  await browser.tracker.start(1);
+  clock.pass(60);
+  cattr.trouble = (path, body) => (isRecord(path, body) ? [403, 'authorization.forbidden'] : undefined);
+  await browser.tracker.stop([1]);
+  await browser.tracker.stop([1]);
+  assert.deepEqual([browser.running, browser.notices.length], [[1], 1]);
+  const dropped = browser.tracker.drop(1);
+  assert.deepEqual([browser.running, browser.seconds(1)], [[], 0], 'its time does not count anymore');
+  await dropped;
+  assert.deepEqual([browser.running, cattr.history(clock.zero)], [[], []]);
+});
+
+test('an old reading does not tell whether the server accepts tasks at the same time', async (t) => {
+  const { cattr, clock, browser } = await setup(t, { simultaneous: false });
+  await browser.tracker.start(1);
+  await browser.tracker.start(2);
+  assert.equal(browser.tracker.simultaneous, false);
+  // Another device stops the task, and this one opens without being able to read it.
+  const other = await device(cattr, clock);
+  clock.pass(60);
+  await other.tracker.stop([2]);
+  clock.pass(3600);
+  cattr.trouble = (path) => (path === 'time/tasks' ? 'drop' : undefined);
+  const again = await device(cattr, clock, browser.storage);
+  assert.deepEqual([again.tracker.simultaneous, again.tracker.online], [false, false]);
+});
+
+test('a list that did not come is told, even if the rest did', async (t) => {
+  const { cattr, browser } = await setup(t);
+  cattr.trouble = (path) => (path === 'tasks/list' ? 500 : undefined);
+  assert.equal(await browser.tracker.load(), false);
+  assert.equal(browser.tracker.online, false);
+  cattr.trouble = () => undefined;
+  assert.equal(await browser.tracker.load(), true);
+  assert.equal(browser.tracker.online, true);
+});
+
+test('a user who was deactivated leaves, and the clicks stay', async (t) => {
+  const { cattr, browser } = await setup(t);
+  cattr.trouble = () => [403, 'authorization.user_disabled'];
+  await browser.tracker.start(1);
+  assert.deepEqual([browser.events, browser.tracker.waiting, browser.notices], [['denied'], 1, []]);
 });

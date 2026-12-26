@@ -58,10 +58,11 @@ async function request(server, path, { token, body } = {}) {
     throw new CattrError(response.ok ? 'refused' : 'offline', { code: 'not-cattr' });
   }
   if (response.ok) return answer.data;
-  if (response.status === 401) throw new CattrError('denied', answer.error);
-  if (response.status === 429) throw new CattrError('offline', answer.error);
-  if (response.status >= 500) throw new CattrError('failed', answer.error);
-  throw new CattrError('refused', answer.error);
+  const { status } = response;
+  const { error } = answer;
+  if (status === 401 || error?.code === 'authorization.user_disabled') throw new CattrError('denied', error);
+  if (status === 429) throw new CattrError('offline', error);
+  throw new CattrError(status >= 500 ? 'failed' : 'refused', error);
 }
 
 /** The base address of what the person typed. Without https:// or http://, only a local server gets http. */
