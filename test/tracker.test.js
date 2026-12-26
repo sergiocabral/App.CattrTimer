@@ -765,6 +765,38 @@ test('a start whose answer got lost leaves one mark, which belongs to this brows
   assert.equal(browser.tracker.state().running.get(1).own, true);
 });
 
+test('a start that Cattr only does after another try leaves one mark, which belongs to this browser', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  let late;
+  cattr.trouble = (path, body) => {
+    if (!isMark(path, body)) return undefined;
+    if (!late) {
+      late = { ...body, id: 1, from: Date.parse(body.start_at), to: Date.parse(body.end_at) };
+      return 'drop';
+    }
+    if (!cattr.records.length) cattr.records.push(late);
+    return undefined;
+  };
+  await browser.tracker.start(1);
+  await browser.tracker.sync();
+  assert.deepEqual(cattr.history(clock.zero), [[1, -2, -1]]);
+  assert.equal(browser.tracker.state().running.get(1).own, true);
+});
+
+test('a task that this browser started is its own, even if another device had started it before', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const phone = await device(cattr, clock);
+  cattr.trouble = () => 'drop';
+  await phone.tracker.start(1);
+  cattr.trouble = () => undefined;
+  clock.pass(300);
+  await browser.tracker.start(1);
+  await phone.tracker.sync();
+  await browser.tracker.sync();
+  const { startedAt, own } = browser.tracker.state().running.get(1);
+  assert.deepEqual([startedAt, own], [clock.zero, true]);
+});
+
 const taken = (cattr, body) =>
   cattr.records.some(
     ({ removed, from, to }) => !removed && from <= Date.parse(body.end_at) && to >= Date.parse(body.start_at),

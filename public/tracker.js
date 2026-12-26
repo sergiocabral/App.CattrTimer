@@ -6,6 +6,10 @@ const GAP = 3 * SECOND;
 /** A start may move a little after its click to find room for the mark. A stop clicked meanwhile counts for it. */
 const TOLERANCE = 5 * GAP;
 
+/** The mark that already does what a start asks for. */
+const doneBy = (marks, { taskId, at }) =>
+  marks.find((mark) => mark.taskId === taskId && mark.startedAt <= at + TOLERANCE);
+
 /** A stop that waited for the connection does not end what another device started after it. */
 const covers = ({ at, since = 0 }, { startedAt }) => startedAt <= Math.max(at, since) + TOLERANCE;
 
@@ -126,10 +130,11 @@ export class Tracker extends EventTarget {
     };
 
     for (const { id, taskId, startedAt, name, project, projectId } of marks) {
+      const other = running.get(taskId);
+      const own = Boolean(other?.own || this.#store.get(`own.${id}`));
       // With two marks for the same task, given by two devices, the first one counts.
-      if (running.get(taskId)?.startedAt <= startedAt) continue;
-      const own = Boolean(this.#store.get(`own.${id}`));
-      running.set(taskId, { startedAt, name, project, projectId, own });
+      const first = other?.startedAt <= startedAt ? other : { startedAt, name, project, projectId };
+      running.set(taskId, { ...first, own });
     }
     for (const [, click] of this.#store.list('outbox')) {
       const { type, taskId, at } = click;
@@ -368,7 +373,7 @@ export class Tracker extends EventTarget {
 
   async #start({ taskId, at, tried, until }, marks) {
     // It may be running already: another device started it, or the answer to a first try got lost.
-    const found = marks.find((mark) => mark.taskId === taskId && mark.startedAt <= at + TOLERANCE);
+    const found = doneBy(marks, { taskId, at });
     if (!found && tried && (await this.#hasEnded(taskId, at))) return marks;
     const mark = found ?? (await this.#mark(taskId, at));
     if (mark.startedAt >= at) this.#store.set(`own.${mark.id}`, { at });
@@ -384,13 +389,18 @@ export class Tracker extends EventTarget {
     return records.some((record) => record.taskId === taskId && record.from >= at);
   }
 
-  /** Right after a stop, the record of the task is where the mark would be. A few seconds later it fits. */
+  /**
+   * Right after a stop, the record of the task is where the mark would be. A few seconds later it fits. What is there
+   * may also be a first try, if Cattr took long to do it.
+   */
   async #mark(taskId, at) {
     for (let startedAt = at; ; startedAt += GAP) {
       try {
         return await this.#cattr.mark(taskId, startedAt);
       } catch (error) {
         if (!error.overlaps || startedAt - at >= TOLERANCE) throw error;
+        const late = doneBy(await this.#marks(), { taskId, at });
+        if (late) return late;
       }
     }
   }
