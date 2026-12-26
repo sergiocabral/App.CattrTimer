@@ -475,12 +475,16 @@ export function suite(engine) {
 
     test('the app opens and counts even if part of it does not come', async (t) => {
       const { signedIn } = await setup(t);
+      const bodies = ['<p>Sign in to the proxy', 'null'].values();
       const { page } = await signedIn(DESKTOP, async (page) => {
         await page.route('**/clock.js', (route) => route.abort());
-        await page.route('**/config.json', (route) => route.fulfill({ body: '<p>Sign in to the proxy' }));
+        await page.route('**/config.json', (route) => route.fulfill({ body: bodies.next().value }));
       });
       await time(page, 'Read the server logs').click();
       await page.waitForFunction(() => document.querySelector('#total').textContent >= '00:00:02');
+      await settled(page);
+      await page.reload();
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
     });
 
     test('a refusal that comes again can be dismissed again', async (t) => {

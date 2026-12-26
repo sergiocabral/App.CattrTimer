@@ -1,14 +1,14 @@
 import { $, browser, text, translate } from './dom.js';
 import { findServer, isLocal, serverAddress, signIn } from './cattr.js';
 import { Store } from './store.js';
+import { SECOND } from './time.js';
 import { openTimer } from './timer.js';
 
 const APP = 'cattr-timer';
 
 // The app opens without it too: it may not come, or a page of a proxy may come in its place.
-const config = await fetch('config.json')
-  .then((response) => response.json())
-  .catch(() => ({}));
+const asked = fetch('config.json', { signal: AbortSignal.timeout(5 * SECOND) });
+const config = (await asked.then((response) => response.json()).catch(() => {})) ?? {};
 
 const REFUSALS = {
   'not-cattr': text.notCattr,
