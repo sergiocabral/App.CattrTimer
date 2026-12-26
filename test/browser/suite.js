@@ -749,7 +749,7 @@ export function suite(engine) {
       const alert = page.locator('#alert');
       await alert.getByText('Are you there?').waitFor();
       await page.clock.fastForward(2 * MINUTE);
-      await alert.getByText('The tasks stopped').waitFor();
+      await alert.getByText('2 tasks stopped').waitFor();
       await page.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
       await settled(page);
       const lengths = cattr.history(0).map(([, from, to]) => to - from);
@@ -758,7 +758,7 @@ export function suite(engine) {
         lengths.every((length) => length >= 720 && length < 730),
         String(lengths),
       );
-      assert.equal(await page.title(), 'The tasks stopped');
+      assert.equal(await page.title(), '2 tasks stopped');
       await alert.getByRole('button', { name: 'Start again' }).click();
       await page.locator('#count').filter({ hasText: '2 tasks running' }).waitFor();
       assert.equal(await alert.isVisible(), false);
@@ -766,7 +766,7 @@ export function suite(engine) {
       await page.clock.fastForward(10 * MINUTE);
       await alert.getByText('Are you there?').waitFor();
       await page.clock.fastForward(2 * MINUTE);
-      await alert.getByText('The tasks stopped').waitFor();
+      await alert.getByText('2 tasks stopped').waitFor();
       await page.keyboard.press('Escape');
       await page.waitForTimeout(1500);
       assert.equal(await alert.isVisible(), false, 'the news can be closed');
@@ -783,7 +783,7 @@ export function suite(engine) {
       const alert = page.locator('#alert');
       await alert.getByText('Are you there?').waitFor();
       await page.clock.fastForward(2 * MINUTE);
-      await alert.getByText('The tasks stopped').waitFor();
+      await alert.getByText('1 task stopped').waitFor();
       await settled(page);
       await page.clock.fastForward(30 * MINUTE);
       await alert.getByRole('button', { name: /^Count since/ }).click();
@@ -793,6 +793,22 @@ export function suite(engine) {
       await settled(page);
       const minutes = cattr.history(0).reduce((sum, [, from, to]) => sum + (to - from) / 60, 0);
       assert.ok(minutes > 41.9 && minutes < 42.5, String(minutes));
+    });
+
+    test('the check says how many tasks it is about, and that the ones of the phone go on', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page: phone } = await signedIn(PHONE, fromNoon);
+      await time(phone, 'Write the API tests').click();
+      await settled(phone);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      await time(page, 'Read the server logs').click();
+      await time(page, 'Fix the mobile menu').click();
+      await settled(page);
+      await page.clock.fastForward(60 * MINUTE);
+      const alert = page.locator('#alert');
+      await alert.getByText(/2 tasks would have stopped at .* 1 task started elsewhere goes on\.$/).waitFor();
+      await alert.getByRole('button', { name: /^Stop at/ }).click();
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
     });
 
     test('if Cattr refuses to stop the tasks, the app does not say that they stopped', async (t) => {

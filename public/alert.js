@@ -20,7 +20,7 @@ export function presenceAlert({ presence, start, change }) {
       ],
     }),
     stopped: () => ({
-      title: text.stoppedTitle,
+      title: text.stoppedTitle(presence.stopped.tasks.length),
       actions: [
         [text.startAgain, () => again()],
         [text.countSince(when(presence.stopped.at, 'short')), () => again(presence.stopped.at)],
@@ -51,9 +51,16 @@ export function presenceAlert({ presence, start, change }) {
       $('h2', dialog).focus();
     }
     write($('#alert-time'), left);
-    if (countdown) write($('p', dialog), text.countdown);
-    else if (question) write($('p', dialog), text.question(when(question, 'short')));
-    else if (stopped) write($('p', dialog), text.stopped(when(stopped.at, 'short')));
+    // The check only looks after the tasks of this browser, and the person has to know that others are running.
+    const others = [...running.values()].filter(({ own }) => !own).length;
+    const more = others ? ` ${text.goOn(others)}` : '';
+    if (countdown) write($('p', dialog), text.countdown(presence.watched().length));
+    else if (question) {
+      const { length } = presence.watched(question);
+      write($('p', dialog), text.question(length, when(question, 'short')) + more);
+    } else if (stopped) {
+      write($('p', dialog), text.stopped(stopped.tasks.length, when(stopped.at, 'short')) + more);
+    }
     const title = kind && $('h2', dialog).textContent;
     return left ? `${left} · ${title}` : title;
   };

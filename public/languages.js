@@ -135,15 +135,17 @@ const en = {
   signingOut: 'Signing out…',
 
   areYouThere: 'Are you there?',
-  countdown: 'Without a sign, the tasks stop. Move the mouse over this window.',
+  countdown: (count) =>
+    `Without a sign, ${plural(count, '1 task stops', '# tasks stop')}. Move the mouse over this window.`,
   here: 'I am here',
   away: 'Were you working?',
-  question: (time) =>
-    `There was no sign of you, and the beeps could not play. The tasks would have stopped at ${time}.`,
+  question: (count, time) =>
+    `There was no sign of you, and the beeps could not play. ${plural(count, '1 task', '# tasks')} would have stopped at ${time}.`,
   stopAt: (time) => `Stop at ${time}`,
   keep: 'Keep counting',
-  stoppedTitle: 'The tasks stopped',
-  stopped: (time) => `There was no sign of you, so they stopped at ${time}.`,
+  stoppedTitle: (count) => plural(count, '1 task stopped', '# tasks stopped'),
+  stopped: (count, time) => `There was no sign of you, so ${plural(count, 'it', 'they')} stopped at ${time}.`,
+  goOn: (count) => plural(count, '1 task started elsewhere goes on.', '# tasks started elsewhere go on.'),
   countSince: (time) => `Count since ${time}`,
 };
 
@@ -282,15 +284,23 @@ const pt = {
   signingOut: 'Saindo…',
 
   areYouThere: 'Você está aí?',
-  countdown: 'Sem um sinal, as tarefas param. Passe o mouse sobre esta janela.',
+  countdown: (count) =>
+    `Sem um sinal, ${plural(count, '1 tarefa para', '# tarefas param')}. Passe o mouse sobre esta janela.`,
   here: 'Estou aqui',
   away: 'Você estava trabalhando?',
-  question: (time) =>
-    `Não houve sinal seu, e os bips não puderam tocar. As tarefas teriam parado às ${time}.`,
+  question: (count, time) =>
+    `Não houve sinal seu, e os bips não puderam tocar. ${plural(count, '1 tarefa teria parado', '# tarefas teriam parado')} às ${time}.`,
   stopAt: (time) => `Parar às ${time}`,
   keep: 'Manter a contagem',
-  stoppedTitle: 'As tarefas pararam',
-  stopped: (time) => `Não houve sinal seu, e elas pararam às ${time}.`,
+  stoppedTitle: (count) => plural(count, '1 tarefa parou', '# tarefas pararam'),
+  stopped: (count, time) =>
+    `Não houve sinal seu, e ${plural(count, 'ela parou', 'elas pararam')} às ${time}.`,
+  goOn: (count) =>
+    plural(
+      count,
+      'Continua 1 tarefa iniciada em outro lugar.',
+      'Continuam # tarefas iniciadas em outro lugar.',
+    ),
   countSince: (time) => `Contar desde ${time}`,
 };
 

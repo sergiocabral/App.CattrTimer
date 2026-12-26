@@ -61,14 +61,14 @@ export class Presence {
   }
 
   answer(stop) {
-    if (stop) this.#stop(this.#watched(this.question), this.question);
+    if (stop) this.#stop(this.watched(this.question), this.question);
     this.#see();
     this.#store.set('question');
   }
 
   /** The person touched the app, or the browser says that they are using the computer. */
   sign() {
-    if (this.#watched().length && this.#now() > this.#deadline() + 2 * SECOND) this.#ask();
+    if (this.watched().length && this.#now() > this.#deadline() + 2 * SECOND) this.#ask();
     const alarm = this.#store.get('alarm');
     if (alarm) this.#silence();
     this.#see(alarm ? 0 : PRECISION);
@@ -84,8 +84,8 @@ export class Presence {
     const now = this.#now();
     const alarm = this.#store.get('alarm');
     if (alarm?.by !== this.#me) this.#beeper.cancel();
-    if (this.question && !this.#watched(this.question).length) this.#store.set('question');
-    if (!this.#watched().length) {
+    if (this.question && !this.watched(this.question).length) this.#store.set('question');
+    if (!this.watched().length) {
       if (alarm) this.#silence();
       // The wait begins when there is something to look after.
       this.#see(PRECISION);
@@ -111,7 +111,7 @@ export class Presence {
   }
 
   /** The ids of the tasks to look after that were already running at some moment. */
-  #watched(at = Infinity) {
+  watched(at = Infinity) {
     const tasks = this.settings.on ? this.#tasks() : [];
     return tasks.filter(({ startedAt }) => startedAt < at).map(({ id }) => id);
   }
@@ -133,7 +133,7 @@ export class Presence {
 
   #finish(deadline) {
     if (!this.#beeper.played(COUNTDOWN)) return this.#ask();
-    const tasks = this.#watched(deadline);
+    const tasks = this.watched(deadline);
     this.#silence();
     this.#stop(tasks, deadline);
     this.#store.set('question');
@@ -144,7 +144,7 @@ export class Presence {
   /** About the last absence. What started after it was not forgotten by anyone. */
   #ask() {
     const time = toSecond(this.#deadline());
-    if (this.question !== time && this.#watched(time).length) this.#store.set('question', time);
+    if (this.question !== time && this.watched(time).length) this.#store.set('question', time);
     this.#silence();
   }
 
