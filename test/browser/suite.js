@@ -414,7 +414,8 @@ export function suite(engine) {
     test('while the first tasks do not come, the list shows its shape', async (t) => {
       const { cattr, device } = await setup(t);
       let release;
-      cattr.hold = (path) => path === 'tasks/list' && new Promise((resolve) => (release = resolve));
+      const held = new Promise((resolve) => (release = resolve));
+      cattr.hold = (path) => path === 'tasks/list' && held;
       const { page } = await device();
       await enter(page, cattr);
       await page.locator('#timer.loading').waitFor();
