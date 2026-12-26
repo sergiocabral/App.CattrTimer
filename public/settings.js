@@ -53,11 +53,9 @@ export function settingsPage({
     reopen();
   };
   $('#presence').onchange = () => {
-    const valid = minutes.validity.valid;
-    presence.settings = {
-      on: on.checked,
-      minutes: valid ? Number(minutes.value) : presence.settings.minutes,
-    };
+    const { min, max, valueAsNumber } = minutes;
+    const asked = Number.isNaN(valueAsNumber) ? presence.settings.minutes : Math.round(valueAsNumber);
+    presence.settings = { on: on.checked, minutes: Math.min(Math.max(asked, min), max) };
     show();
     change();
   };

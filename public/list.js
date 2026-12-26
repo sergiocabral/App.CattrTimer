@@ -20,7 +20,9 @@ const plain = (words) => words.normalize('NFD').replace(/\p{M}/gu, '').toLowerCa
  * everything again and `create` opens the form of a new task.
  */
 export function taskList({ tracker, store, memory, change, create }) {
-  const [view, list, tabs, search] = ['#view', '#tasks', '#tabs', '#search'].map((id) => $(id));
+  const [view, list, tabs, search, empty] = ['view', 'tasks', 'tabs', 'search', 'empty'].map((id) =>
+    $(`#${id}`),
+  );
   const rows = new Map();
   let tab = store.get(memory) ?? 'all';
   let shownTab;
@@ -96,19 +98,24 @@ export function taskList({ tracker, store, memory, change, create }) {
   }
 
   function showEmpty(shown, ready) {
-    const words = search.value.trim();
+    const asked = search.value.trim();
     const see = [text.seeAll, () => choose('all')];
-    const [message, action] = words
-      ? [text.notFound(words), [text.createThis(words), () => create(words)]]
+    const [message, action] = asked
+      ? [text.notFound(asked), [text.createThis(asked), () => create(asked)]]
       : tab === 'all' || !tracker.tasks.length
         ? [text.noTasks, [text.newTask, () => create()]]
         : [tab === 'today' ? text.nothingToday : text.running(0), see];
     $('#timer').classList.toggle('loading', !shown && !ready);
     list.hidden = !shown && ready;
-    $('#empty').hidden = shown > 0 || !ready;
-    if ($('#empty p').textContent === message) return;
-    $('#empty p').textContent = message;
-    $('#empty .actions').replaceChildren(...buttons([action]));
+    // The place is always in the page, or whoever listens to it would not hear a message that shows up.
+    const said = shown || !ready ? '' : message;
+    if (empty.dataset.said === said) return;
+    empty.dataset.said = said;
+    const [words, group] = ['p', 'div'].map((tag) => document.createElement(tag));
+    words.textContent = message;
+    group.className = 'actions';
+    group.append(...buttons([action]));
+    empty.replaceChildren(...(said ? [words, group] : []));
   }
 
   /** `ready` tells that the tasks came from Cattr at least once. */

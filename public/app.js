@@ -1,5 +1,5 @@
 import { $, browser, text, translate } from './dom.js';
-import { findServer, signIn } from './cattr.js';
+import { findServer, serverAddress, signIn } from './cattr.js';
 import { Store } from './store.js';
 import { openTimer } from './timer.js';
 
@@ -10,20 +10,28 @@ const config = await fetch('config.json').then(
   () => ({}),
 );
 
-function explain(error) {
+const REFUSALS = {
+  'not-cattr': text.notCattr,
+  'authorization.unauthorized': text.wrongPassword,
+  'authorization.captcha': text.captcha,
+  'authorization.banned': text.banned,
+  'authorization.user_disabled': text.blocked,
+  too_many_requests: text.tooMany,
+};
+
+function explain(error, address) {
   if (error instanceof TypeError) return text.badAddress;
-  if (error.code === 'not-cattr') return text.notCattr;
-  if (error.kind === 'offline') return text.noServer;
-  if (error.code === 'authorization.captcha') return text.captcha;
-  if (error.code === 'authorization.unauthorized') return text.wrongPassword;
+  if (error.code in REFUSALS) return REFUSALS[error.code];
+  if (error.kind === 'offline') return mixed(address) ? text.needsHttps : text.noServer;
+  if (error.kind === 'failed') return text.serverTrouble;
   return error.kind === 'denied' ? text.blocked : error.reason;
 }
 
-/** A page with https cannot reach a server without it, except in the same computer. */
+/** Most browsers do not let a page with https reach a server without it. The same computer is an exception. */
 function mixed(address) {
-  return (
-    location.protocol === 'https:' && /^\s*http:/i.test(address) && !/localhost|127\.0\.0\.1/.test(address)
-  );
+  const { protocol, hostname } = new URL(serverAddress(address));
+  const sameComputer = /^(localhost|\[::1\]|127\.)/.test(hostname);
+  return location.protocol === 'https:' && protocol === 'http:' && !sameComputer;
 }
 
 function showSignIn(message) {
@@ -47,9 +55,12 @@ function showSignIn(message) {
     submit.disabled = true;
     submit.textContent = text.signingIn;
     $('.error', form).textContent = '';
+    let wrong = form.server;
     try {
       const server = await findServer(form.server.value);
+      wrong = form.password;
       const session = await signIn(server, form.email.value.trim(), form.password.value);
+      browser.set('message');
       browser.set('session', session);
       browser.set('login', { server, email: session.user.email });
       offerToKeep(form.email.value.trim(), form.password.value);
@@ -57,7 +68,9 @@ function showSignIn(message) {
       form.hidden = true;
       open(session);
     } catch (error) {
-      $('.error', form).textContent = mixed(form.server.value) ? text.needsHttps : explain(error);
+      $('.error', form).textContent = explain(error, form.server.value);
+      wrong.focus();
+      if (wrong === form.password) wrong.select();
     } finally {
       submit.disabled = false;
       submit.textContent = text.signIn;
@@ -83,8 +96,11 @@ function open(session) {
     version: config.version,
     store: new Store(localStorage, `${APP}:${session.server}|${session.user.id}`),
     leave(message) {
-      browser.set('session');
-      sessionStorage.setItem(APP, message);
+      // Another window may have signed out before, or even in again.
+      if (browser.get('session')?.token === session.token) {
+        browser.set('message', message || undefined); // For all the windows.
+        browser.set('session');
+      }
       restart();
     },
     reopen: restart,
@@ -94,8 +110,7 @@ function open(session) {
 translate();
 const session = browser.get('session');
 if (session) open(session);
-else showSignIn(sessionStorage.getItem(APP));
-sessionStorage.removeItem(APP);
+else showSignIn(browser.get('message'));
 
 // The person signed in or out in another window.
 addEventListener('storage', ({ key }) => {

@@ -132,8 +132,9 @@ export class Presence {
     if (!this.#beeper.played(COUNTDOWN)) return this.#ask();
     const tasks = this.#tasks();
     this.#silence();
-    this.#store.set('stopped', { at: toSecond(deadline), tasks });
     this.#stop(tasks, deadline);
+    // Only now, or another window would see the news with the tasks still running.
+    this.#store.set('stopped', { at: toSecond(deadline), tasks });
   }
 
   #ask() {

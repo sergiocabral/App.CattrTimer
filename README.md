@@ -72,7 +72,7 @@ To create a project, or to change, close or share a task, use the Cattr panel.
 
 ## Are you there?
 
-On a computer, the app checks that you did not leave the tasks running. After 10 minutes without a sign it beeps, and beeps again after 1 minute, 30 seconds and 20 seconds, each time higher and louder. Ten seconds after the last beep, the tasks stop with the time up to that moment, and one click starts them again.
+On a computer, the app checks that you did not leave the tasks running. After 10 minutes without a sign it beeps, and beeps again after 1 minute, 30 seconds and 20 seconds, each time higher and louder. Ten seconds after the last beep, the tasks stop with the time up to that moment. When you return, one click starts them again, from then on or without losing the time in between.
 
 - Moving the mouse over the window, clicking, scrolling or typing in it is a sign, and cancels the beeps.
 - In Chrome and Edge, with your permission, using any other program is a sign too. The browser only offers this on `localhost` and on pages with https.
@@ -97,7 +97,7 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 2. Closing the app does not stop the tasks.
 3. Browsers may suspend a page that stays hidden for long, and then the beeps do not play. Prefer the small window or the installed app.
 4. Browsers only let a page make sounds after a click in it. Starting a task is enough.
-5. A task started in the official desktop app does not show as running here. Its time shows up after that app sends it.
+5. A task started in the official desktop app does not show as running here. Its time shows up after that app sends it. If the server accepts one record at a time, use only one of the two apps at a time: Cattr refuses what the other one sends about the same moment.
 6. A page with https cannot talk to a Cattr without it. A page from `localhost` can.
 7. After changing the time zone of the company in the panel, restart Cattr. Until then it answers with the wrong times, and the app does not start tasks.
 8. To correct a record, use the Cattr panel.

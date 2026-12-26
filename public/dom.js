@@ -8,16 +8,15 @@ export const browser = new Store(localStorage, 'cattr-timer');
 export const language = pick([browser.get('language') ?? '', ...navigator.languages]);
 export const text = languages[language];
 
-/** With the habits of the country, such as the hours in 12 or 24. */
-const locale = navigator.languages.find((tag) => pick([tag]) === language && tag.startsWith(language));
+/** With the habits of the country, such as the hours in 12 or 24, even if the texts are in another language. */
+const locale = navigator.languages.find((tag) => tag.startsWith(language)) ?? language;
+const { hourCycle } = new Intl.DateTimeFormat(navigator.language, { timeStyle: 'short' }).resolvedOptions();
 
-/** An hour, with the day if it is not today. */
+/** An hour, with the day if it is not today. The month in letters does not depend on the country. */
 export function when(time, timeStyle = 'medium') {
   const today = time >= startOfDay(Date.now());
-  return new Intl.DateTimeFormat(locale ?? language, {
-    timeStyle,
-    ...(!today && { dateStyle: 'short' }),
-  }).format(time);
+  const options = { timeStyle, hourCycle, ...(!today && { dateStyle: 'medium' }) };
+  return new Intl.DateTimeFormat(locale, options).format(time);
 }
 
 /** Without a mouse it is a phone or a tablet. */

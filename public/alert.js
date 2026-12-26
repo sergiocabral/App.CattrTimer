@@ -5,8 +5,8 @@ import { SECOND, clock } from './time.js';
 export function presenceAlert({ presence, start, change }) {
   const dialog = $('#alert');
 
-  function again() {
-    for (const taskId of presence.stopped.tasks) start(taskId);
+  function again(from) {
+    for (const taskId of presence.stopped.tasks) start(taskId, from);
     presence.forgetStopped();
   }
 
@@ -22,7 +22,8 @@ export function presenceAlert({ presence, start, change }) {
     stopped: () => ({
       title: text.stoppedTitle,
       actions: [
-        [text.restart, again],
+        [text.startAgain, () => again()],
+        [text.countSince(when(presence.stopped.at, 'short')), () => again(presence.stopped.at)],
         [text.close, () => presence.forgetStopped()],
       ],
     }),
@@ -30,8 +31,10 @@ export function presenceAlert({ presence, start, change }) {
 
   dialog.oncancel = () => presence.forgetStopped();
 
-  /** Shows what there is to say, and returns the time that is left in a countdown. */
-  return function show() {
+  /** Shows what there is to say, and returns it in few words, for the title of the window. */
+  return function show(running) {
+    // They may be running again: started in another device, or because Cattr refused to stop them.
+    if (presence.stopped?.tasks.every((taskId) => running.has(taskId))) presence.forgetStopped();
     const { countdown, question, stopped } = presence;
     const kind = countdown ? 'countdown' : question ? 'question' : stopped ? 'stopped' : '';
     const left = countdown ? clock(Math.max(0, (countdown - Date.now()) / SECOND)).slice(3) : '';
@@ -39,7 +42,7 @@ export function presenceAlert({ presence, start, change }) {
     if (dialog.className !== kind || (kind && !dialog.open)) {
       dialog.className = kind;
       dialog.close();
-      if (!kind) return left;
+      if (!kind) return '';
       const { title, actions } = kinds[kind]();
       $('h2', dialog).textContent = title;
       $('.actions', dialog).replaceChildren(...buttons(actions, change));
@@ -49,6 +52,7 @@ export function presenceAlert({ presence, start, change }) {
     if (countdown) write($('p', dialog), text.countdown);
     else if (question) write($('p', dialog), text.question(when(question, 'short')));
     else if (stopped) write($('p', dialog), text.stopped(when(stopped.at, 'short')));
-    return left;
+    const title = kind && $('h2', dialog).textContent;
+    return left ? `${left} · ${title}` : title;
   };
 }

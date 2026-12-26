@@ -105,6 +105,47 @@ export function suite(engine) {
       assert.doesNotMatch(stored, /secret/);
     });
 
+    test('the sign-in tells the refusals of Cattr apart, and goes to what is wrong', async (t) => {
+      const { cattr, device } = await setup(t);
+      const { page } = await device();
+      const field = () => page.evaluate(() => document.activeElement.name);
+      for (const [path, answer, words, wrong] of [
+        ['status', [401, 'something'], 'not a Cattr server', 'server'],
+        ['auth/login', [429, 'authorization.captcha'], 'Sign in to the Cattr panel once', 'password'],
+        ['auth/login', [423, 'authorization.banned'], 'blocked you for a while', 'password'],
+        ['auth/login', [429, 'too_many_requests'], 'Wait a minute', 'password'],
+        ['auth/login', [403, 'authorization.user_disabled'], 'not letting this user in', 'password'],
+        ['auth/login', 500, 'answered with an error', 'password'],
+        ['auth/login', [401, 'authorization.unauthorized'], 'Wrong e-mail or password', 'password'],
+      ]) {
+        cattr.trouble = (asked) => (asked === path ? answer : undefined);
+        await enter(page, cattr);
+        await page.locator('#sign-in .error').filter({ hasText: words }).waitFor();
+        await page.waitForFunction(() => document.activeElement !== document.body);
+        assert.equal(await field(), wrong, words);
+      }
+    });
+
+    test('a page with https explains why a server without it does not answer', async (t) => {
+      const { device } = await setup(t);
+      const { page } = await device(DESKTOP, async (page) => {
+        await page.route(/^https?:..(?!127)/, async (route) => {
+          const { hostname, pathname } = new URL(route.request().url());
+          if (hostname !== 'timer.example.org') return route.abort();
+          await route.fulfill({ response: await route.fetch({ url: address + pathname.slice(1) }) });
+        });
+      });
+      await page.goto('https://timer.example.org/');
+      for (const [server, words] of [
+        ['http://cattr.example.org', 'This page uses https'],
+        ['https://cattr.example.org', 'No answer from this address'],
+        ['192.168.0.10', 'This page uses https'],
+      ]) {
+        await enter(page, { address: server });
+        await page.locator('#sign-in .error').filter({ hasText: words }).waitFor();
+      }
+    });
+
     test('tasks run together, and the colors and the bottom button follow', async (t) => {
       const { cattr, signedIn } = await setup(t);
       const { page } = await signedIn();
@@ -117,7 +158,7 @@ export function suite(engine) {
         'Write the API tests',
       ]);
       const all = page.locator('#stop-all');
-      assert.equal(await all.isDisabled(), true);
+      assert.equal(await all.getAttribute('aria-disabled'), 'true');
 
       const [menu, logs] = [time(page, 'Fix the mobile menu'), time(page, 'Read the server logs')];
       assert.equal(await color(menu), 'rgb(234, 243, 255)');
@@ -138,7 +179,7 @@ export function suite(engine) {
       await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
       await all.click();
       await page.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
-      await page.waitForFunction(() => document.querySelector('#stop-all').disabled);
+      await page.locator('#stop-all[aria-disabled=true]').waitFor();
       await settled(page);
       const history = cattr.history(0);
       assert.deepEqual(
@@ -166,7 +207,7 @@ export function suite(engine) {
         'Review the checkout flow',
       ]);
       await page.fill('#search', 'nothing like this');
-      await page.getByText('No task with “nothing like this”.').waitFor();
+      await page.getByRole('status').getByText('No task with “nothing like this”.').waitFor();
       await page.reload();
       await ready(page);
       assert.equal((await names())[0], 'Write the API tests');
@@ -238,18 +279,37 @@ export function suite(engine) {
       await page.locator('#overlap').getByText('starting one stops the other').waitFor();
     });
 
-    test('an access that ended asks for the password again', async (t) => {
+    test('an access that ended asks for the password again, in every window', async (t) => {
       const { cattr, signedIn } = await setup(t);
-      const { page } = await signedIn();
+      const { page, open } = await signedIn();
+      const other = await open();
+      await ready(other);
       cattr.tokens.clear();
       await time(page, 'Read the server logs').click();
-      await page.getByText('Sign in again').waitFor();
-      await page.getByText('1 click has not reached Cattr yet').waitFor();
+      for (const window of [page, other]) {
+        await window.getByText('Sign in again').waitFor();
+        await window.getByText('1 click has not reached Cattr yet').waitFor();
+      }
       await page.fill('[name=password]', 'secret');
       await page.click('#sign-in .primary');
       await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
       await settled(page);
       assert.equal(cattr.records.length, 1);
+    });
+
+    test('to sign out in the middle of a reading is not an access that ended', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      let release;
+      cattr.hold = (path) => path === 'auth/logout' && new Promise((resolve) => (release = resolve));
+      await page.click('#open-settings');
+      await page.click('#sign-out');
+      while (!release) await page.waitForTimeout(50);
+      await page.evaluate(() => dispatchEvent(new Event('focus'))); // Another reading, now without access.
+      await page.waitForTimeout(500);
+      release();
+      await page.locator('#sign-in').waitFor();
+      assert.equal(await page.locator('#sign-in .error').textContent(), '');
     });
 
     test('the page speaks Portuguese, and the person can choose another language', async (t) => {
@@ -345,6 +405,29 @@ export function suite(engine) {
       await page.locator('#tasks li').first().waitFor({ timeout: 15_000 });
     });
 
+    test('with a server that takes long to answer, the app opens and counts', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page, open } = await signedIn();
+      await page.close();
+      cattr.hold = () => new Promise(() => {});
+      const again = await open();
+      await time(again, 'Read the server logs').click();
+      const counts = () => document.querySelector('#total').textContent >= '00:00:02';
+      await again.waitForFunction(counts, {}, { timeout: 5000 });
+      cattr.hold = () => undefined;
+    });
+
+    test('a list of tasks that does not come is told', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      cattr.trouble = (path) => (path === 'tasks/list' ? 500 : undefined);
+      await page.click('#refresh-all');
+      await page.locator('#status').getByText('No answer from Cattr').waitFor();
+      cattr.trouble = () => undefined;
+      await page.click('#refresh-all');
+      await page.waitForFunction(() => !document.querySelector('#status').textContent);
+    });
+
     test('a browser that keeps nothing says what is missing', async (t) => {
       const { device } = await setup(t);
       const { page } = await device(DESKTOP, (page) => page.addInitScript(withoutMemory), { broken: true });
@@ -357,7 +440,7 @@ export function suite(engine) {
       cattr.hold = () => new Promise(() => {});
       await page.click('#open-settings');
       await page.click('#sign-out');
-      await page.locator('#sign-in').waitFor({ timeout: 6000 });
+      await page.locator('#sign-in').waitFor({ timeout: 10_000 }); // The patience of a request is longer.
     });
 
     test('a refusal that comes again can be dismissed again', async (t) => {
@@ -377,6 +460,25 @@ export function suite(engine) {
       await page.waitForTimeout(1500);
       await page.getByRole('button', { name: 'Dismiss' }).click();
       await notice.waitFor({ state: 'hidden' });
+    });
+
+    test('a task that Cattr refuses to stop can be stopped without a record', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      await time(page, 'Read the server logs').click();
+      await settled(page);
+      await page.waitForTimeout(1100);
+      cattr.trouble = refuseRecords;
+      await time(page, 'Read the server logs').click();
+      const notice = page.locator('#notices section').filter({ hasText: 'refused to stop' });
+      await notice.getByText('“Read the server logs” (Internal tools), which is still running').waitFor();
+      await notice.getByText('You are not allowed to record time in it').waitFor();
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
+      await notice.getByRole('button', { name: 'Stop without recording' }).click();
+      await page.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
+      await notice.waitFor({ state: 'hidden' });
+      await settled(page);
+      assert.deepEqual(cattr.history(0), []);
     });
 
     test('a task that does not exist yet is created in a project and starts', async (t) => {
@@ -468,6 +570,23 @@ export function suite(engine) {
       await page.keyboard.press('Space');
       assert.equal((await page.locator('#tasks .name').allTextContents())[0], 'Write the API tests');
       assert.equal(await focused(), 'Keep Write the API tests at the top', 'the focus goes with the task');
+    });
+
+    test('a button that leaves or that has nothing else to do does not take the keyboard away', async (t) => {
+      const { signedIn } = await setup(t, { simultaneous: false });
+      const { page } = await signedIn();
+      const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.value);
+      await time(page, 'Read the server logs').click();
+      await page.getByRole('button', { name: 'Got it' }).first().press('Enter');
+      assert.notEqual(await page.evaluate(() => document.activeElement.tagName), 'BODY');
+      await page.locator('#stop-all').press('Enter');
+      await page.locator('#stop-all[aria-disabled=true]').waitFor();
+      assert.equal(await focused(), 'stop-all');
+      await page.keyboard.press('Enter');
+      await page.getByRole('button', { name: 'Start again' }).press('Enter');
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
+      await page.waitForTimeout(100);
+      assert.notEqual(await page.evaluate(() => document.activeElement.tagName), 'BODY');
     });
 
     test('the theme follows the system until the person chooses one', async (t) => {
@@ -582,7 +701,8 @@ export function suite(engine) {
         lengths.every((length) => length >= 720 && length < 730),
         String(lengths),
       );
-      await alert.getByRole('button', { name: 'Start them again' }).click();
+      assert.equal(await page.title(), 'The tasks stopped');
+      await alert.getByRole('button', { name: 'Start again' }).click();
       await page.locator('#count').filter({ hasText: '2 tasks running' }).waitFor();
       assert.equal(await alert.isVisible(), false);
 
@@ -593,6 +713,48 @@ export function suite(engine) {
       await page.keyboard.press('Escape');
       await page.waitForTimeout(1500);
       assert.equal(await alert.isVisible(), false, 'the news can be closed');
+    });
+
+    test('who was there all the time does not lose what the stop took', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, async (page) => {
+        await page.clock.install();
+        await page.addInitScript(soundFollowsClock);
+      });
+      await time(page, 'Read the server logs').click();
+      await page.clock.fastForward(10 * MINUTE);
+      const alert = page.locator('#alert');
+      await alert.getByText('Are you there?').waitFor();
+      await page.clock.fastForward(2 * MINUTE);
+      await alert.getByText('The tasks stopped').waitFor();
+      await settled(page);
+      await page.clock.fastForward(30 * MINUTE);
+      await alert.getByRole('button', { name: /^Count since/ }).click();
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
+      await settled(page);
+      await page.click('#stop-all');
+      await settled(page);
+      const minutes = cattr.history(0).reduce((sum, [, from, to]) => sum + (to - from) / 60, 0);
+      assert.ok(minutes > 41.9 && minutes < 42.5, String(minutes));
+    });
+
+    test('if Cattr refuses to stop the tasks, the app does not say that they stopped', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, async (page) => {
+        await page.clock.install();
+        await page.addInitScript(soundFollowsClock);
+      });
+      await time(page, 'Read the server logs').click();
+      await settled(page);
+      cattr.trouble = refuseRecords;
+      await page.clock.fastForward(10 * MINUTE);
+      const alert = page.locator('#alert');
+      await alert.getByText('Are you there?').waitFor();
+      await page.clock.fastForward(2 * MINUTE);
+      await page.locator('#notices').getByText('refused to stop').waitFor();
+      await page.waitForTimeout(1500);
+      assert.equal(await alert.isVisible(), false);
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
     });
 
     test('if the beeps could not play, it asks', async (t) => {
@@ -683,7 +845,22 @@ export function suite(engine) {
       await page.reload();
       await ready(page);
       await page.click('#open-settings');
-      assert.equal(await page.getByLabel('Check that I am here').isChecked(), false);
+      const check = page.getByLabel('Check that I am here');
+      assert.equal(await check.isChecked(), false);
+
+      // The minutes always end up as something that the app does.
+      await check.check();
+      const minutes = page.getByLabel('Minutes without a sign');
+      for (const [asked, given] of [
+        ['25', '25'],
+        ['0', '1'],
+        ['999', '240'],
+        ['', '240'],
+      ]) {
+        await minutes.fill(asked);
+        await minutes.blur();
+        assert.equal(await minutes.inputValue(), given);
+      }
     });
 
     const onlyChromium = { skip: engine !== 'chromium' && 'only Chrome and Edge tell it' };
@@ -768,6 +945,10 @@ async function moveMouse(page) {
     await page.waitForTimeout(100);
   }
 }
+
+/** Accepts the marks and refuses what a stop records. */
+const refuseRecords = (path, body) =>
+  path === 'time-intervals/create' && !body.mouse_fill ? [403, 'authorization.forbidden'] : undefined;
 
 /** Waits until every click has reached Cattr. */
 const settled = (page) =>

@@ -156,15 +156,12 @@
             </div>
           </header>
           <ul id="tasks"></ul>
-          <div id="empty" hidden>
-            <p></p>
-            <div class="actions"></div>
-          </div>
+          <div id="empty" role="status"></div>
         </div>
         <div id="notices" role="status"></div>
         <footer>
           <div>
-            <p><strong id="total"></strong> <span data-text="today"></span></p>
+            <p id="sum"><strong id="total"></strong> <span data-text="today"></span></p>
             <p id="count"></p>
             <p id="status" role="status"></p>
           </div>
@@ -279,7 +276,13 @@
           <p data-text="presenceHelp"></p>
           <p id="computer"></p>
           <div class="actions">
-            <button id="allow-computer" type="button" data-text="computerAllow" hidden></button>
+            <button
+              id="allow-computer"
+              type="button"
+              aria-describedby="computer"
+              data-text="computerAllow"
+              hidden
+            ></button>
             <button id="test-beeps" type="button" data-text="testBeeps"></button>
           </div>
         </section>

@@ -32,22 +32,30 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     store,
     beeper,
     // A phone suspends the page when the screen goes off: no beep would play.
-    tasks: () => (hasMouse() ? ownTasks() : []),
+    tasks: () => (hasMouse() ? watched() : []),
     stop: (taskIds, at) => tracker.stop(taskIds, at),
   });
   const computer = new ComputerUse((since) => presence.left(since));
   const small = window.name === SMALL_WINDOW || matchMedia('(display-mode: standalone)').matches;
   let ready = false;
+  let leaving = false;
   let synced = Date.now();
   let loaded = synced;
+  let loading;
   let stopped;
   let badge = 0;
 
-  const ownTasks = () => [...tracker.state().running].filter(([, { own }]) => own).map(([id]) => id);
+  /** The tasks that this browser started, without the ones that Cattr refused to stop: there is a message for them. */
+  function watched() {
+    const refused = store.list('notices').filter(([, { click }]) => click === 'stop');
+    return [...tracker.state().running]
+      .filter(([id, { own }]) => own && !refused.some(([, { taskId }]) => taskId === id))
+      .map(([id]) => id);
+  }
 
   const showAlert = presenceAlert({
     presence,
-    start: (taskId) => tracker.start(taskId),
+    start: (taskId, from) => tracker.start(taskId, from),
     change: () => show(),
   });
   const list = taskList({
@@ -85,38 +93,40 @@ export async function openTimer({ session, store, version, leave, reopen }) {
       $('#status'),
       online ? '' : [text.offline, waiting && text.clicks(waiting)].filter(Boolean).join(', '),
     );
-    $('#stop-all').disabled = !running.size;
+    $('#stop-all').ariaDisabled = String(!running.size); // And not disabled, which would take the focus away.
   }
 
-  function showCount(count, left) {
-    document.title = left ? `${left} · ${text.areYouThere}` : `${count ? `(${count}) ` : ''}Cattr Timer`;
+  function showCount(count, news) {
+    document.title = news || `${count ? `(${count}) ` : ''}Cattr Timer`;
     // The number over the icon of the installed app.
     if (count !== badge) navigator.setAppBadge?.((badge = count)).catch(() => {});
   }
 
-  const nameOf = (id) =>
-    `“${[...tracker.tasks, ...tracker.others].find((task) => task.id === id)?.name ?? `#${id}`}”`;
+  function nameOf(id) {
+    const { name = `#${id}`, project } =
+      [...tracker.tasks, ...tracker.others].find((task) => task.id === id) ?? {};
+    return `“${name}”${project ? ` (${project})` : ''}`;
+  }
 
-  function explain(notice) {
-    if (notice.type === 'overlap')
-      return text.overlap(nameOf(notice.taskId), when(notice.from), when(notice.to));
-    const reason = notice.code === 'time-zone' ? text.timeZone : notice.reason;
-    return (notice.click === 'start' ? text.refusedStart : text.refusedStop)(nameOf(notice.taskId), reason);
+  function explain({ type, click, taskId, from, to, code, reason }) {
+    if (type === 'overlap') return text.overlap(nameOf(taskId), when(from), when(to));
+    const why = { 'time-zone': text.timeZone, 'authorization.forbidden': text.forbidden }[code] ?? reason;
+    return (click === 'start' ? text.refusedStart : text.refusedStop)(nameOf(taskId), why);
   }
 
   function notices({ running }) {
-    const problems = store.list('notices').map(([key, notice]) => ({
-      key,
-      message: explain(notice),
-      actions: [[text.dismiss, () => store.set(key)]],
-      problem: true,
-    }));
-    const tips = [];
-    const remember = (key) => () => store.set(key, true);
+    const problems = store.list('notices').map(([key, notice]) => {
+      const { click, taskId } = notice;
+      const actions = [[text.dismiss, () => store.set(key)]];
+      if (click === 'stop' && running.has(taskId)) actions.push([text.drop, () => tracker.drop(taskId)]);
+      return { key, message: explain(notice), actions, problem: true };
+    });
     if (stopped && !running.size && Date.now() < stopped.until) {
       const actions = [[text.startAgain, startAgain]];
-      tips.push({ message: text.stoppedAll(stopped.tasks.length), actions });
+      return [...problems, { message: text.stoppedAll(stopped.tasks.length), actions }];
     }
+    const tips = [];
+    const remember = (key) => () => store.set(key, true);
     if (tracker.simultaneous === false && !store.get('knows-one')) {
       const actions = [
         [text.gotIt, remember('knows-one')],
@@ -133,38 +143,42 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     }
     // In a tiny window there is no room to explain, and the settings say it too.
     if (watching && innerHeight >= 420 && !store.get('knows-check')) {
+      const intro = text.presenceIntro(presence.settings.minutes);
       if (computer.state === 'prompt') {
         const actions = [
           [text.computerAllow, () => computer.ask()],
           [text.notNow, remember('knows-check')],
         ];
-        tips.push({ message: text.computerOffer, actions });
+        tips.push({ message: `${intro} ${text.computerOffer}`, actions });
       } else if (!computer.state) {
         const actions = [
           [text.gotIt, remember('knows-check')],
           [text.change, () => settings.open()],
         ];
-        tips.push({ message: text.presenceIntro(presence.settings.minutes), actions });
+        tips.push({ message: `${intro} ${text.presenceMouse}`, actions });
       }
     }
-    // One tip at a time, because the tasks are what matters here.
-    return [...problems, ...tips.slice(0, 1)];
+    // One tip at a time, and only without problems, because the tasks are what matters here.
+    return problems.length ? problems : tips.slice(0, 1);
   }
 
   function show() {
     const state = tracker.state();
-    showCount(state.running.size, showAlert());
+    showCount(state.running.size, showAlert(state.running));
     if (document.hidden) return;
     list.show(state, Boolean(store.get('tasks')));
     showFooter(state);
     showNotices(notices(state), show);
   }
 
-  async function load() {
+  function load() {
     synced = loaded = Date.now();
     $('#refresh-all').classList.add('busy');
-    await tracker.load();
-    $('#refresh-all').classList.remove('busy');
+    loading ??= tracker.load().finally(() => {
+      loading = undefined;
+      $('#refresh-all').classList.remove('busy');
+    });
+    return loading;
   }
 
   function sync() {
@@ -174,6 +188,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
 
   function stopAll() {
     const tasks = [...tracker.state().running.keys()];
+    if (!tasks.length) return;
     stopped = { tasks, until: Date.now() + REGRET };
     tracker.stop(tasks);
   }
@@ -184,6 +199,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   }
 
   async function signOut() {
+    leaving = true;
     const { waiting } = tracker;
     await Promise.race([cattr.signOut().catch(() => {}), new Promise((done) => setTimeout(done, FAREWELL))]);
     tracker.forget();
@@ -192,10 +208,13 @@ export async function openTimer({ session, store, version, leave, reopen }) {
 
   tracker.addEventListener('change', show);
   tracker.addEventListener('denied', () => {
+    if (leaving) return;
+    leaving = true;
     const { waiting } = tracker;
     leave([text.expired, waiting ? text.waiting(waiting) : ''].join(' ').trim());
   });
 
+  $('#sum').title = text.sum;
   $('#stop-all').onclick = stopAll;
   $('#refresh-all').onclick = load;
   $('#open-new').onclick = () => newTask.open($('#search').value.trim());
@@ -216,14 +235,6 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   beeper.unlock();
   for (const event of ['click', 'keydown']) addEventListener(event, () => beeper.unlock().then(show));
 
-  $('#timer').hidden = false;
-  show();
-  await load();
-  ready = true;
-  await computer.start(show);
-
-  // From here on, with what is running known, the signs count. A long absence ends in a question.
-  presence.sign();
   let pointer;
   addEventListener('pointermove', ({ clientX: x, clientY: y }) => {
     // With the mouse still, the browser also sends this event when something changes under it.
@@ -234,14 +245,15 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   for (const event of ['pointerdown', 'keydown', 'wheel']) addEventListener(event, sign, { passive: true });
 
   function sign() {
+    if (!ready) return;
     const alarm = presence.countdown;
     presence.sign();
     if (alarm) show();
   }
 
   new Worker('clock.js').onmessage = () => {
-    if (computer.active) presence.sign();
-    presence.tick();
+    if (ready && computer.active) presence.sign();
+    if (ready) presence.tick();
     const now = Date.now();
     if (!document.hidden && now - loaded >= (store.get('tasks') ? TASKS_PACE : PACE)) load();
     else if (now - synced >= (document.hidden ? HIDDEN_PACE : PACE)) sync();
@@ -250,7 +262,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   addEventListener('storage', ({ key }) => {
     // The windows of this browser share what each one reads, and only one of them asks Cattr at a time.
     if (key?.endsWith(':reading')) synced = Date.now();
-    presence.tick();
+    if (ready) presence.tick();
     show();
   });
   addEventListener('online', sync);
@@ -261,5 +273,13 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     if (tracker.waiting) event.preventDefault();
   };
   addEventListener('pagehide', () => presence.leave());
+
+  $('#timer').hidden = false;
+  show();
+  await load();
+  await computer.start(show);
+  // From here on, with what is running known, the signs count. A long absence ends in a question.
+  ready = true;
+  presence.sign();
   show();
 }

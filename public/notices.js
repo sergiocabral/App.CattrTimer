@@ -9,6 +9,7 @@ export function showNotices(notices, after) {
   const signature = JSON.stringify(notices);
   if (place.dataset.shown === signature) return;
   place.dataset.shown = signature;
+  const focused = place.contains(document.activeElement);
   place.replaceChildren(
     ...notices.map(({ message, actions, problem }) => {
       const [notice, words, group] = ['section', 'p', 'div'].map((tag) => document.createElement(tag));
@@ -21,4 +22,6 @@ export function showNotices(notices, after) {
       return notice;
     }),
   );
+  // The button that was pressed left with its message.
+  if (focused) ($('button', place) ?? $('#tabs input:checked')).focus();
 }

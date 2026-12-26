@@ -85,7 +85,9 @@ export async function findServer(text) {
       const { cattr } = await request(server, 'status');
       return cattr ? { server } : { failure: new CattrError('refused', { code: 'not-cattr' }) };
     } catch (failure) {
-      return { failure };
+      // Cattr tells its status to everybody.
+      const other = failure.kind === 'refused' || failure.kind === 'denied';
+      return { failure: other ? new CattrError('refused', { code: 'not-cattr' }) : failure };
     }
   });
   const failures = [];

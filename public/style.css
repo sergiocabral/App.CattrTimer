@@ -1,4 +1,7 @@
-/* theme.js always says which of the two themes is on. */
+/*
+ * theme.js always says which of the two themes is on. The letters are in rem and the sizes of the window in em: both
+ * follow the size of the text that the person chose in the browser.
+ */
 :root {
   color-scheme: light;
   --canvas: #e8ecf2;
@@ -66,7 +69,7 @@ body {
   background: var(--canvas);
   color: var(--text);
   font:
-    16px/1.4 system-ui,
+    100%/1.4 system-ui,
     'Segoe UI',
     sans-serif;
   -webkit-text-size-adjust: 100%;
@@ -80,11 +83,11 @@ p {
 }
 
 h2 {
-  font-size: 19px;
+  font-size: 1.1875rem;
 }
 
 h3 {
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 
 a {
@@ -93,7 +96,7 @@ a {
 
 small {
   color: var(--soft);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 fieldset {
@@ -216,11 +219,12 @@ button.primary {
 
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
 
 .field label {
-  font-size: 14.5px;
+  font-size: 0.90625rem;
   font-weight: 500;
 }
 
@@ -264,7 +268,7 @@ noscript,
 }
 
 #sign-in h1 {
-  font-size: 26px;
+  font-size: 1.625rem;
   line-height: 1.2;
 }
 
@@ -324,7 +328,7 @@ noscript,
 }
 
 #timer header {
-  --bar: 62px;
+  --bar: max(62px, 3.875rem);
   position: sticky;
   z-index: 1;
   top: 0;
@@ -349,7 +353,7 @@ noscript,
 
 .search svg {
   position: absolute;
-  top: 11px;
+  top: calc(50% - 10px);
   left: 12px;
   color: var(--soft);
   pointer-events: none;
@@ -396,7 +400,7 @@ noscript,
   padding: 11px 10px 9px;
   border-bottom: 2px solid transparent;
   color: var(--soft);
-  font-size: 14.5px;
+  font-size: 0.90625rem;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -420,9 +424,9 @@ noscript,
   border-radius: 10px;
   background: var(--green);
   color: #fff;
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 1.6;
   text-align: center;
 }
 
@@ -436,6 +440,11 @@ noscript,
 .loading #tasks {
   flex: 1;
   background: linear-gradient(var(--raised) 16px, transparent 0) 16px 24px / 55% 65px repeat-y;
+}
+
+/* There is nothing to add up yet. */
+.loading :is(#sum, #count) {
+  visibility: hidden;
 }
 
 #tasks li {
@@ -472,7 +481,7 @@ noscript,
   margin-top: 2px;
   overflow: hidden;
   color: var(--soft);
-  font-size: 13.5px;
+  font-size: 0.84375rem;
 }
 
 .project span {
@@ -594,7 +603,7 @@ noscript,
   }
 }
 
-#empty {
+#empty:not(:empty) {
   display: grid;
   flex: 1;
   gap: 16px;
@@ -625,7 +634,7 @@ noscript,
   padding: 10px 16px;
   border-top: 1px solid var(--blue-line);
   background: var(--blue-pale);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 #notices .problem {
@@ -662,12 +671,12 @@ footer div {
   flex: 1;
   min-width: 0;
   color: var(--soft);
-  font-size: 13.5px;
+  font-size: 0.84375rem;
 }
 
 #total {
   color: var(--text);
-  font-size: 23px;
+  font-size: 1.4375rem;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
   letter-spacing: -0.2px;
@@ -694,21 +703,22 @@ footer div {
   fill: currentColor;
 }
 
-#stop-all:enabled {
+#stop-all[aria-disabled='false'] {
   border-color: var(--green);
   background: var(--green);
   color: #fff;
 }
 
-#stop-all:disabled {
+#stop-all[aria-disabled='true'] {
   color: var(--soft);
   font-weight: 400;
+  cursor: default;
   opacity: 0.75;
 }
 
 /* A touch leaves the hover behind, and the color would lie about the state of the task. */
 @media (hover: hover) {
-  button:enabled:hover {
+  button:enabled:where(:not([aria-disabled='true'])):hover {
     border-color: var(--blue-line);
     background: var(--blue-pale);
   }
@@ -735,7 +745,7 @@ footer div {
     color: #0d2b06;
   }
 
-  button#stop-all:enabled:hover {
+  button#stop-all[aria-disabled='false']:hover {
     border-color: var(--red);
     background: var(--red);
   }
@@ -815,7 +825,7 @@ dialog form {
 
 .page section p {
   color: var(--soft);
-  font-size: 14px;
+  font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
 
@@ -908,7 +918,7 @@ dialog form {
 }
 
 #alert-time {
-  font-size: 46px;
+  font-size: 2.875rem;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
@@ -922,7 +932,7 @@ dialog form {
 }
 
 /* Small windows and phones: what opens takes it all, as in an app. */
-@media (width < 560px) or (height < 560px) {
+@media (width < 35em) or (height < 35em) {
   .page {
     width: 100vw;
     max-width: none;
@@ -932,7 +942,7 @@ dialog form {
   }
 }
 
-@media (width < 400px) {
+@media (width < 25em) {
   .bar {
     gap: 6px;
     padding-inline: 10px;
@@ -955,7 +965,7 @@ dialog form {
     gap: 6px;
     min-width: 98px;
     padding: 0 8px;
-    font-size: 15px;
+    font-size: 0.9375rem;
   }
 
   footer {
@@ -963,7 +973,7 @@ dialog form {
   }
 }
 
-@media (width < 300px) {
+@media (width < 18.75em) {
   .star,
   footer p span {
     display: none;
@@ -976,12 +986,12 @@ dialog form {
   }
 
   #total {
-    font-size: 20px;
+    font-size: 1.25rem;
   }
 }
 
 /* In a short window the first bar scrolls away with the list, and the tabs stay. */
-@media (height < 420px) {
+@media (height < 26.25em) {
   #timer header {
     top: calc(-1 * var(--bar));
   }
@@ -1001,16 +1011,16 @@ dialog form {
   #alert {
     gap: 8px;
     padding: 14px;
-    font-size: 15px;
+    font-size: 0.9375rem;
   }
 
   #alert-time {
-    font-size: 34px;
+    font-size: 2.125rem;
   }
 }
 
 /* With room to spare, the app is a sheet over the background. */
-@media (width >= 760px) and (height >= 560px) {
+@media (width >= 47.5em) and (height >= 35em) {
   .card {
     border-radius: 16px;
     box-shadow: var(--shadow);

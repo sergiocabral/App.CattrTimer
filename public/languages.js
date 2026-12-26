@@ -18,6 +18,9 @@ const en = {
   needsHttps: 'This page uses https, so the browser only lets it talk to a Cattr that uses https too.',
   wrongPassword: 'Wrong e-mail or password.',
   captcha: 'Too many attempts. Sign in to the Cattr panel once and then try again here.',
+  banned: 'Cattr blocked you for a while, after too many attempts. Try again later.',
+  tooMany: 'Cattr is receiving too many requests. Wait a minute and try again.',
+  serverTrouble: 'Cattr answered with an error. Try again in a while.',
   blocked: 'Cattr is not letting this user in. Talk to whoever manages it.',
   expired: 'Cattr no longer accepts the access of this browser. Sign in again.',
   waiting: (count) =>
@@ -49,6 +52,7 @@ const en = {
   createThis: (name) => `Create “${name}”`,
   stopAll: 'Stop all',
   today: 'today',
+  sum: 'The time of all the tasks today, added up',
   running: (count) => (count ? plural(count, '1 task running', '# tasks running') : 'Nothing running'),
   offline: 'No answer from Cattr',
   clicks: (count) => plural(count, '1 click waiting', '# clicks waiting'),
@@ -67,7 +71,10 @@ const en = {
 
   refusedStart: (task, reason) => `Cattr refused to start ${task}. ${reason}`,
   refusedStop: (task, reason) => `Cattr refused to stop ${task}, which is still running. ${reason}`,
-  timeZone: 'The server is answering with times of another time zone. Restart Cattr and try again.',
+  forbidden: 'You are not allowed to record time in it.',
+  timeZone:
+    'The server is answering with times of another time zone. Whoever manages it has to restart Cattr.',
+  drop: 'Stop without recording',
   overlap: (task, from, to) =>
     `The time of ${task} from ${from} to ${to} was not recorded: this server runs one task at a time, and another one has a record there.`,
   stoppedAll: (count) => plural(count, '1 task stopped.', '# tasks stopped.'),
@@ -78,9 +85,9 @@ const en = {
   noSound:
     'This browser found nowhere to play the beeps. Without them no task stops by itself: the app asks you when you come back.',
   presenceIntro: (minutes) =>
-    `After ${plural(minutes, '1 minute', '# minutes')} without a sign of you, the app beeps and then stops the tasks. Moving the mouse over this window is a sign.`,
-  computerOffer:
-    'Do you work in other programs? Let the browser notice it, and the app only beeps after you leave.',
+    `After ${plural(minutes, '1 minute', '# minutes')} without a sign of you, the app beeps and stops the tasks.`,
+  presenceMouse: 'Moving the mouse over this window is a sign.',
+  computerOffer: 'Let the browser notice you in other programs.',
   computerAllow: 'Allow',
   notNow: 'Not now',
   change: 'Change',
@@ -108,7 +115,7 @@ const en = {
     'This browser does not tell when you are using other programs. Chrome and Edge do, over https.',
   account: 'Account',
   overlapYes: 'This server accepts tasks at the same time.',
-  overlapUnknown: 'Whether this server accepts tasks at the same time is checked when you start one.',
+  overlapUnknown: 'When you start a task, the app finds out if this server accepts several at the same time.',
   stillRunning: (count) =>
     plural(
       count,
@@ -127,7 +134,7 @@ const en = {
   keep: 'Keep counting',
   stoppedTitle: 'The tasks stopped',
   stopped: (time) => `There was no sign of you, so they stopped at ${time}.`,
-  restart: 'Start them again',
+  countSince: (time) => `Count since ${time}`,
 };
 
 const pt = {
@@ -147,6 +154,9 @@ const pt = {
     'Esta página usa https. Por isso, o navegador só a deixa falar com um Cattr que também use https.',
   wrongPassword: 'E-mail ou senha incorretos.',
   captcha: 'Foram tentativas demais. Entre uma vez no painel do Cattr e tente aqui de novo.',
+  banned: 'O Cattr bloqueou você por um tempo, depois de tentativas demais. Tente mais tarde.',
+  tooMany: 'O Cattr está recebendo requisições demais. Espere um minuto e tente de novo.',
+  serverTrouble: 'O Cattr respondeu com um erro. Tente de novo daqui a pouco.',
   blocked: 'O Cattr não está deixando este usuário entrar. Fale com quem o administra.',
   expired: 'O Cattr não aceita mais o acesso deste navegador. Entre de novo.',
   waiting: (count) =>
@@ -178,6 +188,7 @@ const pt = {
   createThis: (name) => `Criar “${name}”`,
   stopAll: 'Parar todas',
   today: 'hoje',
+  sum: 'O tempo de todas as tarefas de hoje, somado',
   running: (count) => (count ? plural(count, '1 tarefa rodando', '# tarefas rodando') : 'Nada rodando'),
   offline: 'Sem resposta do Cattr',
   clicks: (count) => plural(count, '1 clique esperando', '# cliques esperando'),
@@ -196,20 +207,23 @@ const pt = {
 
   refusedStart: (task, reason) => `O Cattr recusou iniciar ${task}. ${reason}`,
   refusedStop: (task, reason) => `O Cattr recusou parar ${task}, que continua rodando. ${reason}`,
-  timeZone: 'O servidor está respondendo com horários de outro fuso. Reinicie o Cattr e tente de novo.',
+  forbidden: 'Você não tem permissão para gravar tempo nela.',
+  timeZone:
+    'O servidor está respondendo com horários de outro fuso. Quem o administra precisa reiniciar o Cattr.',
+  drop: 'Parar sem gravar',
   overlap: (task, from, to) =>
     `O tempo de ${task} entre ${from} e ${to} não foi gravado: este servidor roda uma tarefa por vez, e outra já tem registro nesse horário.`,
   stoppedAll: (count) => plural(count, '1 tarefa parada.', '# tarefas paradas.'),
   startAgain: 'Iniciar de novo',
-  oneAtATime: 'Este servidor roda uma tarefa por vez: iniciar uma para a outra.',
+  oneAtATime: 'Este servidor roda uma tarefa por vez: ao iniciar uma, a outra para.',
   runSeveral: 'Como rodar várias',
   soundLocked: 'Clique em qualquer lugar para liberar o som dos bips.',
   noSound:
     'Este navegador não encontrou onde tocar os bips. Sem eles, nenhuma tarefa para sozinha: o app pergunta quando você voltar.',
   presenceIntro: (minutes) =>
-    `Depois de ${plural(minutes, '1 minuto', '# minutos')} sem um sinal seu, o app apita e então para as tarefas. Passar o mouse sobre esta janela é um sinal.`,
-  computerOffer:
-    'Trabalha em outros programas? Deixe o navegador perceber, e o app só apita depois que você sair.',
+    `Após ${plural(minutes, '1 minuto', '# minutos')} sem um sinal seu, o app toca bips e para as tarefas.`,
+  presenceMouse: 'Passar o mouse sobre esta janela é um sinal.',
+  computerOffer: 'Deixe o navegador notar você em outros programas.',
   computerAllow: 'Permitir',
   notNow: 'Agora não',
   change: 'Mudar',
@@ -238,7 +252,7 @@ const pt = {
   account: 'Conta',
   overlapYes: 'Este servidor aceita tarefas simultâneas.',
   overlapUnknown:
-    'Se este servidor aceita tarefas simultâneas, a conferência é feita quando você iniciar uma.',
+    'Quando você iniciar uma tarefa, o app descobre se este servidor aceita várias ao mesmo tempo.',
   stillRunning: (count) =>
     plural(
       count,
@@ -257,7 +271,7 @@ const pt = {
   keep: 'Manter a contagem',
   stoppedTitle: 'As tarefas pararam',
   stopped: (time) => `Não houve sinal seu, e elas pararam às ${time}.`,
-  restart: 'Iniciar de novo',
+  countSince: (time) => `Contar desde ${time}`,
 };
 
 export const languages = { en, pt };
