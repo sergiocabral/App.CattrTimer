@@ -169,6 +169,50 @@ test('what one device does shows up in the other', async (t) => {
   assert.deepEqual(cattr.history(clock.zero), [[1, 0, 60]]);
 });
 
+test('the windows of a browser always show the same', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const window = await device(cattr, clock, browser.storage);
+  await browser.tracker.start(1);
+  assert.deepEqual(window.running, [1]);
+  clock.pass(60);
+  assert.equal(window.seconds(1), 60);
+  assert.equal(window.tracker.simultaneous, true);
+  await window.tracker.stop([1]);
+  assert.deepEqual([browser.running, browser.seconds(1)], [[], 60]);
+});
+
+test('a slow reading of one window does not hide what another one started', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const window = await device(cattr, clock, browser.storage);
+  const [asked, late] = [Promise.withResolvers(), Promise.withResolvers()];
+  cattr.hold = (path) => {
+    if (path !== 'time-intervals/list') return undefined;
+    asked.resolve();
+    return late.promise;
+  };
+  const reading = window.tracker.sync();
+  await asked.promise;
+  cattr.hold = () => undefined;
+  clock.pass(1);
+  await browser.tracker.start(1);
+  late.resolve();
+  await reading;
+  assert.deepEqual([browser.running, window.running], [[1], [1]]);
+  const reopened = await device(cattr, clock, browser.storage);
+  assert.deepEqual(reopened.running, [1]);
+});
+
+test('with the clock of the computer set back, the app goes on reading', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const phone = await device(cattr, clock);
+  clock.pass(3600);
+  await browser.tracker.sync();
+  clock.pass(-3600);
+  await phone.tracker.start(1);
+  await browser.tracker.sync();
+  assert.deepEqual(browser.running, [1]);
+});
+
 test('two devices that start the same task make one run', async (t) => {
   const { cattr, clock, browser } = await setup(t);
   const phone = await device(cattr, clock);

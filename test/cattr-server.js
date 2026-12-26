@@ -32,6 +32,8 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
      * and the code.
      */
     trouble: () => undefined,
+    /** Receives the path. The answer, which is ready by then, waits for the promise that it returns. */
+    hold: () => undefined,
     /** The records of a user, without the removed ones, as `[task, from, to]` in seconds since `zero`. */
     history: (zero, userId = 2) =>
       cattr.records
@@ -175,6 +177,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
     }
     const result = routes[path]?.(body, userId, token, trouble) ?? [404, { code: 'http.request.not_found' }];
     if (trouble === 'lose') return request.socket.destroy();
+    await cattr.hold(path);
     answer(result);
   });
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));

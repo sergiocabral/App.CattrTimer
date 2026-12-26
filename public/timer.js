@@ -286,7 +286,7 @@ export async function openTimer({ session, store, version, leave }) {
   $('#sign-out').onclick = async () => {
     const { waiting } = tracker;
     await cattr.signOut().catch(() => {});
-    store.set('last');
+    tracker.forget();
     leave(waiting ? text.waiting(waiting) : '');
   };
 
@@ -328,11 +328,8 @@ export async function openTimer({ session, store, version, leave }) {
     show();
   };
   addEventListener('storage', ({ key }) => {
-    if (key?.endsWith(':last')) {
-      // The windows of this browser share what each one reads, and only one of them asks Cattr at a time.
-      synced = Date.now();
-      tracker.recall();
-    }
+    // The windows of this browser share what each one reads, and only one of them asks Cattr at a time.
+    if (key?.endsWith(':reading')) synced = Date.now();
     presence.tick();
     show();
   });

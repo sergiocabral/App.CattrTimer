@@ -11,20 +11,16 @@ const covers = ({ at, since = 0 }, { startedAt }) => startedAt <= Math.max(at, s
 
 /**
  * Which tasks are running and for how long. The marks in Cattr are what all the devices share. A click counts on
- * the screen right away and waits in the outbox until it gets there, with the time when it was given.
+ * the screen right away and waits in the outbox until it gets there, with the time when it was given. The store has
+ * all that is known, so that the windows of a browser always show the same and the app opens without connection.
  */
 export class Tracker extends EventTarget {
-  tasks = [];
-  /** Whether the server accepts tasks at the same time. Unknown until there is a record to ask about. */
-  simultaneous;
   online = true;
 
   #cattr;
   #store;
   #now;
   #lock;
-  #marks = [];
-  #totals = { day: 0, seconds: [] };
   #asked;
   #sent = new Set();
   #current = Promise.resolve();
@@ -37,31 +33,25 @@ export class Tracker extends EventTarget {
     this.#store = store;
     this.#now = now;
     this.#lock = lock;
-    this.recall();
   }
 
-  /** Takes what this or another window knew last. It is also how the app opens without connection. */
-  recall() {
-    const last = this.#store.get('last');
-    if (last)
-      ({
-        tasks: this.tasks,
-        marks: this.#marks,
-        totals: this.#totals,
-        simultaneous: this.simultaneous,
-      } = last);
-    this.#changed();
+  get tasks() {
+    return this.#store.get('tasks') ?? [];
   }
 
-  #remember() {
-    const { tasks, simultaneous } = this;
-    this.#store.set('last', {
-      tasks,
-      marks: this.#marks,
-      totals: this.#totals,
-      simultaneous,
-      at: this.#now(),
-    });
+  /** Whether the server accepts tasks at the same time. Unknown until there is a record to ask about. */
+  get simultaneous() {
+    return this.#store.get('simultaneous');
+  }
+
+  /** The marks and the seconds of a day, as Cattr had them at some moment. */
+  get #reading() {
+    return this.#store.get('reading') ?? { marks: [], totals: { day: 0, seconds: [] } };
+  }
+
+  /** The clicks that did not reach Cattr stay. */
+  forget() {
+    for (const key of ['tasks', 'simultaneous', 'reading']) this.#store.set(key);
   }
 
   #changed() {
@@ -97,7 +87,9 @@ export class Tracker extends EventTarget {
   /** The running tasks and the seconds of today, as if every click had already reached Cattr. */
   state(now = this.#now()) {
     const today = startOfDay(now);
-    const seconds = new Map(this.#totals.day === today ? this.#totals.seconds : []);
+    const { marks, totals } = this.#reading;
+    const { simultaneous } = this;
+    const seconds = new Map(totals.day === today ? totals.seconds : []);
     const running = new Map();
     const count = (taskId, from, to) => {
       const time = Math.floor((to - Math.max(from, today)) / SECOND);
@@ -110,7 +102,7 @@ export class Tracker extends EventTarget {
       running.delete(click.taskId);
     };
 
-    for (const { id, taskId, startedAt, name, project } of this.#marks) {
+    for (const { id, taskId, startedAt, name, project } of marks) {
       // With two marks for the same task, given by two devices, the first one counts.
       if (running.get(taskId)?.startedAt <= startedAt) continue;
       running.set(taskId, { startedAt, name, project, own: Boolean(this.#store.get(`own.${id}`)) });
@@ -119,7 +111,7 @@ export class Tracker extends EventTarget {
       const { type, taskId, at } = click;
       if (type === 'stop') stop(click);
       else if (!running.has(taskId)) {
-        if (this.simultaneous === false) for (const other of [...running.keys()]) stop({ taskId: other, at });
+        if (simultaneous === false) for (const other of [...running.keys()]) stop({ taskId: other, at });
         running.set(taskId, { startedAt: at, own: true });
       }
     }
@@ -129,15 +121,12 @@ export class Tracker extends EventTarget {
 
   /** Reads the list of tasks and all the rest. */
   async load() {
-    await this.#attempt(async () => {
-      this.tasks = await this.#cattr.tasks();
-    });
+    await this.#attempt(async () => this.#store.set('tasks', await this.#cattr.tasks()));
     await this.sync();
     await this.#attempt(async () => {
-      const taken = this.#marks[0] ?? (await this.#cattr.lastRecord());
+      const taken = this.#reading.marks[0] ?? (await this.#cattr.lastRecord());
       if (taken) await this.#askAboutOverlap(taken);
     });
-    this.#remember();
     this.#changed();
   }
 
@@ -165,16 +154,18 @@ export class Tracker extends EventTarget {
 
   async #exchange() {
     if (this.waiting) await this.#lock(() => this.#send());
-    const day = startOfDay(this.#now());
+    const at = this.#now();
+    const day = startOfDay(at);
     const [marks, totals] = await Promise.all([
       this.#cattr.marks(),
       this.#cattr.totals(day, startOfDay(day, 1) - SECOND),
     ]);
     // The second of each mark is not work.
     for (const { taskId, from } of marks) if (from >= day) totals.set(taskId, totals.get(taskId) - 1);
-    this.#marks = marks;
-    this.#totals = { day, seconds: [...totals].filter(([, time]) => time > 0) };
-    this.#remember();
+    // A reading that began later, in another window, knows of clicks that this one may have missed.
+    const later = this.#reading.at > at && this.#reading.at <= this.#now();
+    const seconds = [...totals].filter(([, time]) => time > 0);
+    if (!later) this.#store.set('reading', { at, marks, totals: { day, seconds } });
 
     // Only now, with their result known in every window, the clicks can go.
     for (const key of this.#sent) this.#store.set(key);
@@ -251,7 +242,7 @@ export class Tracker extends EventTarget {
   /** The answer is good for a while: it only changes if someone changes the server. */
   async #askAboutOverlap(taken) {
     if (this.#now() - this.#asked < 10 * MINUTE) return;
-    this.simultaneous = await this.#cattr.acceptsOverlap(taken);
+    this.#store.set('simultaneous', await this.#cattr.acceptsOverlap(taken));
     this.#asked = this.#now();
   }
 
