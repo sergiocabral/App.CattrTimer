@@ -5,10 +5,10 @@ import { openTimer } from './timer.js';
 
 const APP = 'cattr-timer';
 
-const config = await fetch('config.json').then(
-  (response) => response.json(),
-  () => ({}),
-);
+// The app opens without it too: it may not come, or a page of a proxy may come in its place.
+const config = await fetch('config.json')
+  .then((response) => response.json())
+  .catch(() => ({}));
 
 const REFUSALS = {
   'not-cattr': text.notCattr,

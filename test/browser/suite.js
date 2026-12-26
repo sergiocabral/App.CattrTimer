@@ -468,6 +468,16 @@ export function suite(engine) {
       await page.locator('#sign-in').waitFor({ timeout: 10_000 }); // The patience of a request is longer.
     });
 
+    test('the app opens and counts even if part of it does not come', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, async (page) => {
+        await page.route('**/clock.js', (route) => route.abort());
+        await page.route('**/config.json', (route) => route.fulfill({ body: '<p>Sign in to the proxy' }));
+      });
+      await time(page, 'Read the server logs').click();
+      await page.waitForFunction(() => document.querySelector('#total').textContent >= '00:00:02');
+    });
+
     test('a refusal that comes again can be dismissed again', async (t) => {
       const { cattr, signedIn } = await setup(t);
       const { page } = await signedIn();

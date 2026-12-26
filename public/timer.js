@@ -255,17 +255,24 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     if (alarm) show();
   }
 
-  new Worker('clock.js').onmessage = () => {
+  function tick() {
     if (ready && computer.active) presence.sign();
     if (ready) presence.tick();
-    const now = Date.now();
-    if (!document.hidden && now - loaded >= (store.get('tasks') ? TASKS_PACE : PACE)) load();
-    else if (now - synced >= (document.hidden ? HIDDEN_PACE : PACE)) sync();
+    // The clock of the computer may also go back.
+    const due = (last, pace) => Math.abs(Date.now() - last) >= pace;
+    if (!document.hidden && due(loaded, store.get('tasks') ? TASKS_PACE : PACE)) load();
+    else if (due(synced, document.hidden ? HIDDEN_PACE : PACE)) sync();
     show();
-  };
+  }
+  const rhythm = new Worker('clock.js');
+  rhythm.onmessage = tick;
+  rhythm.onerror = () => setInterval(tick, SECOND); // It did not come, and the page keeps the rhythm as it can.
   addEventListener('storage', ({ key }) => {
     // The windows of this browser share what each one reads, and only one of them asks Cattr at a time.
-    if (key?.endsWith(':reading')) synced = Date.now();
+    if (key?.endsWith(':reading')) {
+      synced = Date.now();
+      tracker.online = true;
+    }
     if (ready) presence.tick();
     show();
   });
@@ -280,8 +287,8 @@ export async function openTimer({ session, store, version, leave, reopen }) {
 
   $('#timer').hidden = false;
   show();
+  computer.start(show).catch(() => {}); // Without it, there are still the signs in the window.
   await load();
-  await computer.start(show);
   // From here on, with what is running known, the signs count. A long absence ends in a question.
   ready = true;
   presence.sign();
