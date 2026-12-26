@@ -188,8 +188,8 @@ export function taskList({ tracker, store, memory, change, create }) {
 
   // With the keyboard: write to search, and go up and down through the tasks.
   addEventListener('keydown', (event) => {
-    const { key, target, ctrlKey, metaKey, altKey } = event;
-    if (ctrlKey || metaKey || altKey || target.closest('dialog')) return;
+    const { key, target, ctrlKey, metaKey, altKey, defaultPrevented } = event;
+    if (ctrlKey || metaKey || altKey || defaultPrevented || target.closest('dialog')) return;
     if (key === 'Escape' && search.value) {
       search.value = '';
       rearrange();

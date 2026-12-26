@@ -664,6 +664,16 @@ export function suite(engine) {
       await page.keyboard.press('ArrowDown');
       assert.equal(await focused(), 'Start Read the server logs');
 
+      // A key held down is one click, and not one after the other.
+      await page.fill('#search', 'mobile');
+      for (let count = 0; count < 5; count += 1) await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
+      assert.equal(await focused(), 'Start Fix the mobile menu');
+      for (let count = 0; count < 4; count += 1) await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
+      assert.equal(await focused(), 'Stop Fix the mobile menu');
+      await page.locator('#count').filter({ hasText: '2 tasks running' }).waitFor();
+
       // The key that closes a window does not touch what is behind it.
       await page.fill('#search', 'api');
       await page.click('#open-settings');

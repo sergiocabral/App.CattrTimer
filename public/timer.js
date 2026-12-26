@@ -254,6 +254,10 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   });
   for (const event of ['pointerdown', 'keydown', 'wheel']) addEventListener(event, sign, { passive: true });
 
+  // Held down, the key Enter would click again and again: a task would start and stop many times.
+  const once = (event) => event.repeat && event.key === 'Enter' && event.preventDefault();
+  addEventListener('keydown', once, { capture: true });
+
   function sign() {
     if (!ready) return;
     const alarm = presence.countdown;
