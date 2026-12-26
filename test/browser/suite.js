@@ -957,6 +957,22 @@ export function suite(engine) {
       await alert.waitFor({ state: 'hidden' });
     });
 
+    test('the button that plays the beeps begins again if pressed again', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, async (page) => {
+        await page.addInitScript(soundFollowsClock, 200);
+        await page.addInitScript(countTones);
+      });
+      const tones = () => page.evaluate(() => window.tones);
+      await page.click('#open-settings');
+      await page.dblclick('#test-beeps');
+      await page.waitForTimeout(600);
+      assert.equal(await tones(), 4);
+      await page.click('#test-beeps');
+      await page.waitForTimeout(600);
+      assert.equal(await tones(), 4);
+    });
+
     test('each beep sounds higher and louder than the one before', async (t) => {
       const { device } = await setup(t);
       const { page } = await device();
@@ -1058,9 +1074,9 @@ function withoutMouse() {
 }
 
 /** A sound card whose time follows the clock of the page, which the test moves forward. Some systems have none. */
-function soundFollowsClock() {
+function soundFollowsClock(delay = 0) {
   const start = Date.now();
-  const ready = () => Promise.resolve();
+  const ready = () => new Promise((resolve) => (delay ? setTimeout(resolve, delay) : resolve()));
   Object.defineProperties(AudioContext.prototype, {
     state: { get: () => 'running' },
     currentTime: { get: () => (Date.now() - start) / 1000 },

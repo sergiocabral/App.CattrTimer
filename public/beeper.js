@@ -34,6 +34,7 @@ export class Beeper {
   #tones = [];
   #start;
   #turn = 0;
+  #trial;
 
   /** The person has clicked and it still does not sound: this computer has nowhere to play it. */
   get mute() {
@@ -72,12 +73,14 @@ export class Beeper {
     this.#hush();
   }
 
-  /** The four beeps in a row, for the person to know them. */
+  /** The four beeps in a row, for the person to know them. Asked again, they begin again. */
   async test() {
+    const trial = (this.#trial = Symbol('trial'));
     await this.unlock();
     if (this.#start !== undefined) return;
     this.#hush();
     await this.#context.resume();
+    if (trial !== this.#trial) return;
     const beeps = BEEPS.map((beep, index) => ({ ...beep, at: index * 1.2 }));
     this.#tones = schedule(this.#context, this.#context.currentTime + 0.1, beeps);
     this.#tones.at(-1).onended = () => this.#rest();
