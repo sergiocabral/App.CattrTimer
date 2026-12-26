@@ -20,7 +20,10 @@ export class Presence {
   #now;
   #me = Math.random().toString(36).slice(2);
 
-  /** `tasks` gives the ids of the running tasks to look after, and `stop` ends some of them at a given time. */
+  /**
+   * `tasks` gives the running tasks to look after, each one with its `id` and since when it runs, in `startedAt`.
+   * `stop` ends some of them, by their ids, at a given time.
+   */
   constructor({ store, beeper, tasks, stop, now = Date.now }) {
     this.#store = store;
     this.#beeper = beeper;
@@ -58,16 +61,14 @@ export class Presence {
   }
 
   answer(stop) {
-    if (stop) this.#stop(this.#tasks(), this.question);
+    if (stop) this.#stop(this.#watched(this.question), this.question);
     this.#see();
     this.#store.set('question');
   }
 
   /** The person touched the app, or the browser says that they are using the computer. */
   sign() {
-    const now = this.#now();
-    const missed = this.#watching && !this.question && now > this.#deadline() + 2 * SECOND;
-    if (missed) this.#ask();
+    if (this.#watched().length && this.#now() > this.#deadline() + 2 * SECOND) this.#ask();
     const alarm = this.#store.get('alarm');
     if (alarm) this.#silence();
     this.#see(alarm ? 0 : PRECISION);
@@ -83,14 +84,14 @@ export class Presence {
     const now = this.#now();
     const alarm = this.#store.get('alarm');
     if (alarm?.by !== this.#me) this.#beeper.cancel();
-    if (!this.#watching) {
+    if (this.question && !this.#watched(this.question).length) this.#store.set('question');
+    if (!this.#watched().length) {
       if (alarm) this.#silence();
-      if (this.question) this.#store.set('question');
       // The wait begins when there is something to look after.
       this.#see(PRECISION);
       return;
     }
-    if (this.question) return;
+    // A question that waits does not stop the check: the person may be back, in other programs, and leave again.
     const deadline = this.#deadline();
     if (!alarm) {
       const first = deadline - COUNTDOWN + (this.#beeper.unlocked ? 0 : COURTESY);
@@ -109,8 +110,10 @@ export class Presence {
     if (this.#store.get('alarm')?.by === this.#me) this.#silence();
   }
 
-  get #watching() {
-    return this.settings.on && this.#tasks().length > 0;
+  /** The ids of the tasks to look after that were already running at some moment. */
+  #watched(at = Infinity) {
+    const tasks = this.settings.on ? this.#tasks() : [];
+    return tasks.filter(({ startedAt }) => startedAt < at).map(({ id }) => id);
   }
 
   get #seen() {
@@ -130,15 +133,18 @@ export class Presence {
 
   #finish(deadline) {
     if (!this.#beeper.played(COUNTDOWN)) return this.#ask();
-    const tasks = this.#tasks();
+    const tasks = this.#watched(deadline);
     this.#silence();
     this.#stop(tasks, deadline);
+    this.#store.set('question');
     // Only now, or another window would see the news with the tasks still running.
     this.#store.set('stopped', { at: toSecond(deadline), tasks });
   }
 
+  /** About the last absence. What started after it was not forgotten by anyone. */
   #ask() {
-    this.#store.set('question', toSecond(this.#deadline()));
+    const time = toSecond(this.#deadline());
+    if (this.question !== time && this.#watched(time).length) this.#store.set('question', time);
     this.#silence();
   }
 

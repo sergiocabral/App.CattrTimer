@@ -8,7 +8,7 @@ import { Clock, MemoryStorage } from './helpers.js';
 
 /** One or more windows of a browser with some running tasks. */
 function setup({ tasks = [1, 2], windows = 1, storage = new MemoryStorage(), clock = new Clock() } = {}) {
-  const running = [...tasks];
+  const running = tasks.map((id) => ({ id, startedAt: clock.zero - SECOND }));
   const stops = [];
   const open = Array.from({ length: windows }, () => {
     const beeper = {
@@ -25,7 +25,11 @@ function setup({ tasks = [1, 2], windows = 1, storage = new MemoryStorage(), clo
       tasks: () => [...running],
       stop(ids, at) {
         stops.push({ ids, at: (at - clock.zero) / SECOND });
-        running.length = 0;
+        for (const id of ids)
+          running.splice(
+            running.findIndex((run) => run.id === id),
+            1,
+          );
       },
       now: clock.now,
     });
@@ -127,7 +131,7 @@ test('without tasks of this browser there is nothing to check', () => {
   const room = setup({ tasks: [] });
   room.pass(3600);
   assert.equal(room.beeping, 0);
-  room.running.push(1);
+  room.running.push({ id: 1, startedAt: room.clock.time });
   room.presence.sign();
   room.pass(600);
   assert.equal(room.beeping, 1);
@@ -277,4 +281,62 @@ test('the browser can tell later since when nobody is there', () => {
   assert.equal(room.beeping, 0);
   room.pass(1);
   assert.equal(room.beeping, 1);
+});
+
+test('a task that started after a long absence is not part of the question', () => {
+  const room = setup();
+  room.clock.pass(3600);
+  // The person came back and started another one, before the app could ask.
+  room.running.push({ id: 3, startedAt: room.clock.time });
+  room.presence.sign();
+  assert.equal(room.presence.question, room.clock.zero + 12 * MINUTE);
+  room.presence.answer(true);
+  assert.deepEqual(room.stops, [{ ids: [1, 2], at: 720 }]);
+  room.pass(1);
+  assert.deepEqual([room.running.map(({ id }) => id), room.presence.question], [[3], undefined]);
+});
+
+test('with nothing running during the absence there is no question', () => {
+  const room = setup({ tasks: [] });
+  room.clock.pass(3600);
+  room.running.push({ id: 1, startedAt: room.clock.time });
+  room.presence.sign();
+  room.pass(599);
+  assert.deepEqual([room.presence.question, room.beeping], [undefined, 0]);
+  room.pass(1);
+  assert.equal(room.beeping, 1, 'the check begins with the task');
+});
+
+test('a question that nobody saw does not turn the check off', () => {
+  const room = setup();
+  room.clock.pass(3600);
+  room.pass(1);
+  assert.equal(room.presence.question, room.clock.zero + 12 * MINUTE);
+  // The person goes on working in other programs, and then leaves.
+  for (let minute = 0; minute < 60; minute += 1) {
+    room.presence.sign();
+    room.pass(60);
+  }
+  assert.deepEqual([room.beeping, room.stops], [0, []]);
+  assert.ok(room.presence.question, 'it still waits');
+  room.presence.sign();
+  const left = room.clock.time;
+  room.pass(720);
+  assert.deepEqual(room.stops, [{ ids: [1, 2], at: (left - room.clock.zero) / SECOND + 720 }]);
+  room.pass(1);
+  assert.equal(room.presence.question, undefined);
+  assert.ok(room.presence.stopped);
+});
+
+test('the question is about the last absence', () => {
+  const room = setup();
+  room.clock.pass(3600);
+  room.presence.sign();
+  assert.equal(room.presence.question, room.clock.zero + 12 * MINUTE);
+  room.pass(60);
+  room.presence.sign();
+  const left = room.clock.time;
+  room.clock.pass(3600);
+  room.presence.sign();
+  assert.equal(room.presence.question, left + 12 * MINUTE);
 });

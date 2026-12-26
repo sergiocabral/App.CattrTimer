@@ -47,6 +47,8 @@ export function presenceAlert({ presence, start, change }) {
       $('h2', dialog).textContent = title;
       $('.actions', dialog).replaceChildren(...buttons(actions, change));
       dialog.showModal();
+      // And not the first button: the window shows up by itself, and a key on its way elsewhere would answer it.
+      $('h2', dialog).focus();
     }
     write($('#alert-time'), left);
     if (countdown) write($('p', dialog), text.countdown);

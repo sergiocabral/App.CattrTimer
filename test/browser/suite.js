@@ -777,6 +777,24 @@ export function suite(engine) {
       await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
     });
 
+    test('what was on its way to the list does not answer the window that shows up', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, (page) => page.clock.install());
+      await time(page, 'Read the server logs').click();
+      await settled(page);
+      await page.clock.fastForward(60 * MINUTE);
+      const alert = page.locator('#alert');
+      await alert.getByText('Were you working?').waitFor();
+      const stop = alert.getByRole('button', { name: /^Stop at/ });
+      const { x, y, width, height } = await stop.boundingBox();
+      await page.mouse.click(x + width / 2, y + height / 2);
+      for (const key of ['Enter', 'Space']) await page.keyboard.press(key);
+      await page.waitForTimeout(1000);
+      assert.equal(await alert.isVisible(), true);
+      await stop.press('Enter');
+      await page.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
+    });
+
     test('if the beeps could not play, it asks', async (t) => {
       const { cattr, signedIn } = await setup(t);
       const { page } = await signedIn(DESKTOP, (page) => page.clock.install());
@@ -812,22 +830,17 @@ export function suite(engine) {
     });
 
     test('closed for an hour, it asks when it opens again', async (t) => {
-      const { cattr, signedIn } = await setup(t);
-      const { page, open } = await signedIn();
+      const { signedIn } = await setup(t);
+      let clock; // The same for every window, and it goes on while there is none.
+      const { page, open } = await signedIn(DESKTOP, (page) => (clock ??= page.clock.install()));
       await time(page, 'Read the server logs').click();
       await settled(page);
       await page.close();
-      // An hour ago, in the memory of the browser and in Cattr.
-      cattr.records[0].from -= 60 * MINUTE;
-      cattr.records[0].to -= 60 * MINUTE;
-      const helper = await open();
-      await helper.evaluate((hour) => {
-        const key = Object.keys(localStorage).find((name) => name.endsWith(':seen'));
-        localStorage.setItem(key, Number(localStorage.getItem(key)) - hour);
-      }, 60 * MINUTE);
-      await helper.close();
+      await page.context().clock.fastForward(60 * MINUTE);
       const again = await open();
       await again.locator('#alert').getByText('Were you working?').waitFor();
+      await again.getByRole('button', { name: /^Stop at/ }).click();
+      await again.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
     });
 
     test('with two windows, only one beeps, and the mouse over any of them is enough', async (t) => {

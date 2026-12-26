@@ -913,8 +913,20 @@ dialog form {
   color: var(--soft);
 }
 
+#alert-title {
+  outline: none;
+}
+
+/* The window shows up by itself, and a click on its way to what is behind does not answer it. */
 #alert .actions {
   justify-content: center;
+  animation: settle 1ms 0.7s backwards;
+}
+
+@keyframes settle {
+  from {
+    pointer-events: none;
+  }
 }
 
 #alert-time {

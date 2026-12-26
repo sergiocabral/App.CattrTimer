@@ -50,7 +50,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     const refused = store.list('notices').filter(([, { click }]) => click === 'stop');
     return [...tracker.state().running]
       .filter(([id, { own }]) => own && !refused.some(([, { taskId }]) => taskId === id))
-      .map(([id]) => id);
+      .map(([id, { startedAt }]) => ({ id, startedAt }));
   }
 
   const showAlert = presenceAlert({
