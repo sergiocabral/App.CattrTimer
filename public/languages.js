@@ -25,6 +25,12 @@ const en = {
   serverTrouble: 'Cattr answered with an error. Try again in a while.',
   blocked: 'Cattr is not letting this user in. Talk to whoever manages it.',
   expired: 'Cattr no longer accepts the access of this browser. Sign in again.',
+  leftRunning: (count) =>
+    plural(
+      count,
+      'You left 1 task running. It goes on until you stop it.',
+      'You left # tasks running. They go on until you stop them.',
+    ),
   waiting: (count) =>
     plural(
       count,
@@ -164,6 +170,12 @@ const pt = {
   serverTrouble: 'O Cattr respondeu com um erro. Tente de novo daqui a pouco.',
   blocked: 'O Cattr não está deixando este usuário entrar. Fale com quem o administra.',
   expired: 'O Cattr não aceita mais o acesso deste navegador. Entre de novo.',
+  leftRunning: (count) =>
+    plural(
+      count,
+      'Você deixou 1 tarefa rodando. Ela continua até você parar.',
+      'Você deixou # tarefas rodando. Elas continuam até você parar.',
+    ),
   waiting: (count) =>
     plural(
       count,

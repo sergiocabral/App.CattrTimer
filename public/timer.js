@@ -205,9 +205,11 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   function signOut() {
     leaving = true;
     const { waiting } = tracker;
+    const { size } = tracker.state().running;
     const heard = cattr.signOut().catch(() => {});
     const tired = new Promise((done) => setTimeout(done, FAREWELL));
-    leave(waiting ? text.waiting(waiting) : '', Promise.race([heard, tired]));
+    const words = [size ? text.leftRunning(size) : '', waiting ? text.waiting(waiting) : ''];
+    leave(words.join(' ').trim(), Promise.race([heard, tired]));
   }
 
   tracker.addEventListener('change', show);
@@ -267,9 +269,9 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   const rhythm = new Worker('clock.js');
   rhythm.onmessage = tick;
   rhythm.onerror = () => setInterval(tick, SECOND); // It did not come, and the page keeps the rhythm as it can.
-  addEventListener('storage', ({ key }) => {
+  addEventListener('storage', ({ key, newValue }) => {
     // The windows of this browser share what each one reads, and only one of them asks Cattr at a time.
-    if (key?.endsWith(':reading')) {
+    if (newValue && key.endsWith(':reading')) {
       synced = Date.now();
       tracker.online = true;
     }

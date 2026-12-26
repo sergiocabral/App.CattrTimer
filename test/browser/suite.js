@@ -92,10 +92,12 @@ export function suite(engine) {
 
       const second = await open();
       await ready(second);
+      await time(page, 'Read the server logs').click();
+      await settled(page);
       await page.click('#open-settings');
       await page.click('#sign-out');
       for (const window of [page, second]) {
-        await window.locator('#sign-in').waitFor();
+        await window.getByText('You left 1 task running').waitFor();
         assert.equal(await window.inputValue('[name=server]'), cattr.address);
         assert.equal(await window.inputValue('[name=email]'), 'ana@example.org');
         assert.equal(await window.inputValue('[name=password]'), '');
