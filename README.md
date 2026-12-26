@@ -9,7 +9,7 @@ A web timer for [Cattr](https://cattr.app) that runs several tasks at the same t
 
 ## Quick start
 
-You need Git and Node.js 22 or later. There is nothing to install or build.
+You need Git, Node.js 22 or later and a Cattr 4.1 or later. There is nothing to install or build.
 
 ```sh
 git clone https://github.com/sergiocabral/App.CattrTimer.git
@@ -127,6 +127,6 @@ To check that the small Cattr behaves like a real one, run the contract tests ag
 CATTR_TEST_SERVER=http://localhost:8080 CATTR_TEST_EMAIL=ana@example.org CATTR_TEST_PASSWORD=secret node --test test/contract.test.js
 ```
 
-Tested with Cattr 4.5.0 on MariaDB, MySQL and Percona. This project is not affiliated with Cattr.
+Tested with Cattr 4.1.0, 4.4.1 and 4.5.0, on MariaDB, MySQL and Percona. This project is not affiliated with Cattr.
 
 [MIT License](./LICENSE)

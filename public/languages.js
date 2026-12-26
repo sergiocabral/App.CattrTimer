@@ -17,6 +17,7 @@ const en = {
   localNetwork:
     'Is your Cattr in a local network or behind a VPN? Then the browser has to let this page reach it: look at the permissions of the site.',
   notCattr: 'This address answers, but it is not a Cattr server.',
+  tooOld: 'This Cattr is too old for the app, which needs version 4.1 or later.',
   needsHttps: 'This page uses https, so the browser only lets it talk to a Cattr that uses https too.',
   wrongPassword: 'Wrong e-mail or password.',
   captcha: 'Too many attempts. Sign in to the Cattr panel once and then try again here.',
@@ -161,6 +162,7 @@ const pt = {
   localNetwork:
     'O seu Cattr fica numa rede local ou atrás de uma VPN? Então o navegador precisa deixar esta página chegar a ele: veja as permissões do site.',
   notCattr: 'Esse endereço responde, mas não é um servidor Cattr.',
+  tooOld: 'Esse Cattr é antigo demais para o app, que precisa da versão 4.1 ou mais nova.',
   needsHttps:
     'Esta página usa https. Por isso, o navegador só a deixa falar com um Cattr que também use https.',
   wrongPassword: 'E-mail ou senha incorretos.',

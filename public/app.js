@@ -12,6 +12,7 @@ const config = (await asked.then((response) => response.json()).catch(() => {}))
 
 const REFUSALS = {
   'not-cattr': text.notCattr,
+  'too-old': text.tooOld,
   unavailable: text.serverTrouble,
   'authorization.unauthorized': text.wrongPassword,
   'authorization.captcha': text.captcha,

@@ -59,7 +59,7 @@ async function request(server, path, { token, body } = {}) {
     const code = response.status >= 500 ? 'unavailable' : 'not-cattr';
     throw new CattrError(response.ok ? 'refused' : 'offline', { code });
   }
-  if (response.ok) return answer.data;
+  if (response.ok) return answer.data ?? answer;
   const { status } = response;
   const { error } = answer;
   if (status === 401 || error?.code === 'authorization.user_disabled') throw new CattrError('denied', error);
@@ -86,8 +86,9 @@ export async function findServer(text) {
   // All at once, because a place without an answer takes long.
   const checks = [...places].map(async (server) => {
     try {
-      const { cattr } = await request(server, 'status');
-      return cattr ? { server } : { failure: new CattrError('refused', { code: 'not-cattr' }) };
+      const { cattr, version } = await request(server, 'status');
+      if (cattr && !isOld(version)) return { server };
+      return { failure: new CattrError('refused', { code: cattr ? 'too-old' : 'not-cattr' }) };
     } catch (failure) {
       // Cattr tells its status to everybody.
       const other = failure.kind === 'refused' || failure.kind === 'denied';
@@ -101,6 +102,14 @@ export async function findServer(text) {
     failures.push(failure);
   }
   throw failures.find(({ kind }) => kind !== 'offline') ?? failures[0];
+}
+
+/** Before 4.1 the times of Cattr do not say their time zone. Who builds a version of their own knows better. */
+function isOld(version = '0') {
+  const [major, minor] = String(version)
+    .split('.')
+    .map((part) => parseInt(part, 10));
+  return major < 4 || (major === 4 && minor < 1);
 }
 
 export async function signIn(server, email, password) {

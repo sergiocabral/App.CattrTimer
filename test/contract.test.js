@@ -52,12 +52,27 @@ test('the server is found by the address that the person has at hand', async () 
   assert.throws(() => serverAddress('not an address'), TypeError);
 });
 
+test('a Cattr that is too old for the app is told apart', async (t) => {
+  let answer;
+  t.mock.method(globalThis, 'fetch', async () => Response.json(answer));
+  for (const version of ['4.1.0', '4.10.2', '5.0.0', 'main', null]) {
+    answer = { data: { cattr: true, version } };
+    assert.equal(await findServer('cattr.example.org'), 'https://cattr.example.org', version);
+  }
+  for (const old of [{ data: { cattr: true, version: '4.0.2' } }, { success: true, cattr: true }]) {
+    answer = old;
+    await assert.rejects(findServer('cattr.example.org'), { kind: 'refused', code: 'too-old' });
+  }
+  answer = { data: {} };
+  await assert.rejects(findServer('cattr.example.org'), { kind: 'refused', code: 'not-cattr' });
+});
+
 test('an address with http is also tried with https, without waiting for one after the other', async (t) => {
   const asked = [];
   t.mock.method(globalThis, 'fetch', async (url) => {
     asked.push(url);
     if (!url.startsWith('https:')) throw new TypeError('Failed to fetch');
-    return Response.json({ data: { cattr: true } });
+    return Response.json({ data: { cattr: true, version: '4.5.0' } });
   });
   assert.equal(await findServer('http://cattr.example.org/tasks'), 'https://cattr.example.org/tasks');
   assert.equal(asked.length, 4);
