@@ -1,18 +1,28 @@
+import { presenceAlert } from './alert.js';
 import { Beeper } from './beeper.js';
 import { Cattr } from './cattr.js';
 import { ComputerUse } from './computer.js';
-import { $, button, label, language, text, write } from './dom.js';
+import { $, browser, hasMouse, text, when, write } from './dom.js';
+import { taskList } from './list.js';
+import { newTaskForm } from './new-task.js';
+import { showNotices } from './notices.js';
 import { Presence } from './presence.js';
-import { MINUTE, SECOND, clock, startOfDay } from './time.js';
+import { settingsPage } from './settings.js';
+import { MINUTE, SECOND, clock } from './time.js';
 import { Tracker } from './tracker.js';
 
 const PACE = 10 * SECOND;
 const HIDDEN_PACE = MINUTE;
 const TASKS_PACE = 5 * MINUTE;
+/** How long the button that undoes "Stop all" stays. */
+const REGRET = 20 * SECOND;
+/** How long the sign-out waits for Cattr. Forgetting the access in this browser is what matters more. */
+const FAREWELL = 3 * SECOND;
 const SMALL_WINDOW = 'cattr-timer';
+const SEVERAL = 'https://github.com/sergiocabral/App.CattrTimer#several-tasks-at-the-same-time';
 
-/** The screen with the tasks. `leave` goes back to the sign-in with a message. */
-export async function openTimer({ session, store, version, leave }) {
+/** The screen with the tasks. `leave` goes back to the sign-in with a message, and `reopen` starts the page again. */
+export async function openTimer({ session, store, version, leave, reopen }) {
   const cattr = new Cattr(session);
   const name = `cattr-timer:${session.server}|${session.user.id}`;
   const lock = navigator.locks && ((job) => navigator.locks.request(name, job));
@@ -21,91 +31,71 @@ export async function openTimer({ session, store, version, leave }) {
   const presence = new Presence({
     store,
     beeper,
-    // Without a mouse it is a phone, which suspends the page when the screen goes off: no beep would play.
+    // A phone suspends the page when the screen goes off: no beep would play.
     tasks: () => (hasMouse() ? ownTasks() : []),
     stop: (taskIds, at) => tracker.stop(taskIds, at),
   });
   const computer = new ComputerUse((since) => presence.left(since));
-  let permission = await computer.permission();
+  const small = window.name === SMALL_WINDOW || matchMedia('(display-mode: standalone)').matches;
   let ready = false;
   let synced = Date.now();
   let loaded = synced;
+  let stopped;
+  let badge = 0;
 
-  const hasMouse = () => matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
   const ownTasks = () => [...tracker.state().running].filter(([, { own }]) => own).map(([id]) => id);
 
-  // Tasks
-
-  const rows = new Map();
-  const plain = (words) => words.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  const compare = new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare;
-
-  function row(id) {
-    if (!rows.has(id)) {
-      const element = $('#task').content.firstElementChild.cloneNode(true);
-      element.dataset.id = id;
-      rows.set(id, element);
-    }
-    return rows.get(id);
-  }
-
-  /** Running tasks that left the list, closed in the panel for example, come first. Then the starred ones. */
-  function listed(running) {
-    const stars = store.get('stars') ?? [];
-    const tasks = new Map(tracker.tasks.map((task) => [task.id, { ...task, rank: stars.indexOf(task.id) }]));
-    for (const task of tasks.values()) if (task.rank < 0) task.rank = stars.length;
-    for (const [id, { name, project }] of running) {
-      if (!tasks.has(id)) tasks.set(id, { id, name: name || `#${id}`, project: project ?? '', rank: -1 });
-    }
-    const words = plain($('#search').value).split(/\s+/);
-    return [...tasks.values()]
-      .filter((task) => words.every((word) => plain(`${task.name} ${task.project}`).includes(word)))
-      .sort((a, b) => a.rank - b.rank || compare(a.name, b.name) || compare(a.project, b.project));
-  }
-
-  function showTasks({ running, seconds }) {
-    const list = $('#tasks');
-    const tasks = listed(running);
-    const stars = store.get('stars') ?? [];
-    for (const task of tasks) {
-      const element = row(task.id);
-      const [star, time] = element.querySelectorAll('button');
-      const isRunning = running.has(task.id);
-      write($('.name', element), task.name);
-      write($('.project', element), task.project);
-      write(time, clock(seconds.get(task.id) ?? 0));
-      label(time, isRunning ? text.stop(task.name) : text.start(task.name));
-      label(star, text.star(task.name));
-      time.ariaPressed = String(isRunning);
-      star.ariaPressed = String(stars.includes(task.id));
-    }
-    const wanted = tasks.map(({ id }) => row(id));
-    const same =
-      wanted.length === list.children.length && wanted.every((item, i) => item === list.children[i]);
-    if (!same) list.replaceChildren(...wanted);
-    list.hidden = !tasks.length;
-    $('#empty').hidden = tasks.length > 0 || !ready;
-    write($('#empty'), $('#search').value ? text.notFound : text.noTasks);
-  }
+  const showAlert = presenceAlert({
+    presence,
+    start: (taskId) => tracker.start(taskId),
+    change: () => show(),
+  });
+  const list = taskList({
+    tracker,
+    store,
+    memory: small ? 'small-tab' : 'tab',
+    change: () => show(),
+    create: (words) => newTask.open(words),
+  });
+  const newTask = newTaskForm({
+    tracker,
+    store,
+    done(id, start) {
+      if (start) tracker.start(id);
+      list.reveal(id);
+    },
+  });
+  const settings = settingsPage({
+    session,
+    version,
+    tracker,
+    presence,
+    beeper,
+    computer,
+    change: () => show(),
+    reopen,
+    leave: signOut,
+  });
 
   function showFooter({ running, total }) {
-    const { online, simultaneous, waiting } = tracker;
-    const problem = [text.offline, waiting && text.clicks(waiting)].filter(Boolean).join(', ');
-    write($('#count'), text.running(running.size));
-    write($('#status'), !online ? problem : simultaneous === false ? text.oneAtATime : text.today);
+    const { online, waiting } = tracker;
     write($('#total'), clock(total));
-    label($('#stop-all'), text.stopAll);
+    write($('#count'), text.running(running.size));
+    write(
+      $('#status'),
+      online ? '' : [text.offline, waiting && text.clicks(waiting)].filter(Boolean).join(', '),
+    );
     $('#stop-all').disabled = !running.size;
   }
 
-  // Notices
+  function showCount(count, left) {
+    document.title = left ? `${left} · ${text.areYouThere}` : `${count ? `(${count}) ` : ''}Cattr Timer`;
+    // The number over the icon of the installed app.
+    if (count !== badge) navigator.setAppBadge?.((badge = count)).catch(() => {});
+  }
 
-  const when = (time) => {
-    const today = time >= startOfDay(Date.now());
-    const format = { timeStyle: 'medium', ...(!today && { dateStyle: 'short' }) };
-    return new Intl.DateTimeFormat(language, format).format(time);
-  };
-  const nameOf = (id) => `“${tracker.tasks.find((task) => task.id === id)?.name ?? `#${id}`}”`;
+  const nameOf = (id) =>
+    `“${[...tracker.tasks, ...tracker.others].find((task) => task.id === id)?.name ?? `#${id}`}”`;
 
   function explain(notice) {
     if (notice.type === 'overlap')
@@ -114,119 +104,60 @@ export async function openTimer({ session, store, version, leave }) {
     return (notice.click === 'start' ? text.refusedStart : text.refusedStop)(nameOf(notice.taskId), reason);
   }
 
-  function showNotices({ running }) {
-    const notices = store.list('notices').map(([key, notice]) => ({
+  function notices({ running }) {
+    const problems = store.list('notices').map(([key, notice]) => ({
+      key,
       message: explain(notice),
-      buttons: () => [button(text.dismiss, () => (store.set(key), show()))],
+      actions: [[text.dismiss, () => store.set(key)]],
+      problem: true,
     }));
+    const tips = [];
+    const remember = (key) => () => store.set(key, true);
+    if (stopped && !running.size && Date.now() < stopped.until) {
+      const actions = [[text.startAgain, startAgain]];
+      tips.push({ message: text.stoppedAll(stopped.tasks.length), actions });
+    }
+    if (tracker.simultaneous === false && !store.get('knows-one')) {
+      const actions = [
+        [text.gotIt, remember('knows-one')],
+        [text.runSeveral, () => window.open(SEVERAL, '_blank', 'noreferrer')],
+      ];
+      tips.push({ message: text.oneAtATime, actions });
+    }
     const watching =
       ready && presence.settings.on && hasMouse() && [...running.values()].some(({ own }) => own);
-    if (watching && !beeper.unlocked) notices.push({ message: text.soundLocked, buttons: () => [] });
-    if (watching && permission === 'prompt' && !store.get('no-computer')) {
-      const refuse = () => (store.set('no-computer', true), show());
-      const buttons = () => [button(text.computerAllow, allowComputer), button(text.notNow, refuse)];
-      notices.push({ message: text.computerOffer, buttons });
+    if (watching && beeper.mute && !store.get('knows-mute')) {
+      tips.push({ message: text.noSound, actions: [[text.gotIt, remember('knows-mute')]] });
+    } else if (watching && !beeper.unlocked && !beeper.mute) {
+      tips.push({ message: text.soundLocked, actions: [] });
     }
-    const signature = notices.map(({ message }) => message).join('\n');
-    if ($('#notices').dataset.shown === signature) return;
-    $('#notices').dataset.shown = signature;
-    $('#notices').replaceChildren(
-      ...notices.map(({ message, buttons }) => {
-        const [notice, words] = [document.createElement('p'), document.createElement('span')];
-        words.textContent = message;
-        notice.append(words, ...buttons());
-        return notice;
-      }),
-    );
-  }
-
-  async function allowComputer() {
-    await computer.ask();
-    permission = await computer.permission();
-    show();
-  }
-
-  // Presence
-
-  const alerts = {
-    countdown: () => ({ title: text.areYouThere, actions: [[text.here, () => presence.sign()]] }),
-    question: () => ({
-      title: text.away,
-      actions: [
-        [text.stopAt(when(presence.question)), () => presence.answer(true)],
-        [text.keep, () => presence.answer(false)],
-      ],
-    }),
-    stopped: () => ({
-      title: text.stoppedTitle,
-      actions: [
-        [text.restart, restart],
-        [text.close, () => presence.forgetStopped()],
-      ],
-    }),
-  };
-
-  function restart() {
-    for (const taskId of presence.stopped.tasks) tracker.start(taskId);
-    presence.forgetStopped();
-  }
-
-  function showAlert({ running }) {
-    const dialog = $('#alert');
-    const { countdown, question, stopped } = presence;
-    const kind = countdown ? 'countdown' : question ? 'question' : stopped ? 'stopped' : '';
-    const left = clock(Math.max(0, (countdown - Date.now()) / SECOND)).slice(3);
-    document.title = countdown
-      ? `${left} · ${text.areYouThere}`
-      : `${running.size ? `(${running.size}) ` : ''}Cattr Timer`;
-    // The key Esc closes the window, and the question still needs an answer.
-    if (dialog.className !== kind || (kind && !dialog.open)) {
-      dialog.className = kind;
-      dialog.close();
-      if (!kind) return;
-      const { title, actions } = alerts[kind]();
-      $('h2', dialog).textContent = title;
-      $('.actions', dialog).replaceChildren(
-        ...actions.map(([caption, action], index) =>
-          button(caption, () => (action(), show()), index ? '' : 'primary'),
-        ),
-      );
-      dialog.showModal();
+    // In a tiny window there is no room to explain, and the settings say it too.
+    if (watching && innerHeight >= 420 && !store.get('knows-check')) {
+      if (computer.state === 'prompt') {
+        const actions = [
+          [text.computerAllow, () => computer.ask()],
+          [text.notNow, remember('knows-check')],
+        ];
+        tips.push({ message: text.computerOffer, actions });
+      } else if (!computer.state) {
+        const actions = [
+          [text.gotIt, remember('knows-check')],
+          [text.change, () => settings.open()],
+        ];
+        tips.push({ message: text.presenceIntro(presence.settings.minutes), actions });
+      }
     }
-    if (countdown) write($('p', dialog), text.countdown(left));
-    else if (question) write($('p', dialog), text.question(when(question)));
-    else if (stopped) write($('p', dialog), text.stopped(when(stopped.at)));
+    // One tip at a time, because the tasks are what matters here.
+    return [...problems, ...tips.slice(0, 1)];
   }
-
-  function showSettings() {
-    const { on, minutes } = presence.settings;
-    const dialog = $('#preferences');
-    const { simultaneous } = tracker;
-    $('#presence').hidden = !hasMouse();
-    $('[name=on]', dialog).checked = on;
-    $('[name=minutes]', dialog).value = minutes;
-    const computerText = {
-      granted: text.computerGranted,
-      prompt: text.computerPrompt,
-      denied: text.computerDenied,
-    };
-    $('#computer').textContent = computerText[permission] ?? text.computerMissing;
-    $('#allow-computer').hidden = permission !== 'prompt';
-    $('#account').textContent = text.account(session.user.name, session.server);
-    $('#overlap').textContent =
-      simultaneous === undefined ? text.overlapUnknown : simultaneous ? text.overlapYes : text.overlapNo;
-    $('#version').textContent = `Cattr Timer ${version ?? ''}`;
-  }
-
-  // All together
 
   function show() {
     const state = tracker.state();
-    showAlert(state);
+    showCount(state.running.size, showAlert());
     if (document.hidden) return;
-    showTasks(state);
+    list.show(state, Boolean(store.get('tasks')));
     showFooter(state);
-    showNotices(state);
+    showNotices(notices(state), show);
   }
 
   async function load() {
@@ -241,66 +172,55 @@ export async function openTimer({ session, store, version, leave }) {
     return tracker.sync();
   }
 
+  function stopAll() {
+    const tasks = [...tracker.state().running.keys()];
+    stopped = { tasks, until: Date.now() + REGRET };
+    tracker.stop(tasks);
+  }
+
+  function startAgain() {
+    for (const taskId of stopped.tasks) tracker.start(taskId);
+    stopped = undefined;
+  }
+
+  async function signOut() {
+    const { waiting } = tracker;
+    await Promise.race([cattr.signOut().catch(() => {}), new Promise((done) => setTimeout(done, FAREWELL))]);
+    tracker.forget();
+    leave(waiting ? text.waiting(waiting) : '');
+  }
+
   tracker.addEventListener('change', show);
   tracker.addEventListener('denied', () => {
     const { waiting } = tracker;
     leave([text.expired, waiting ? text.waiting(waiting) : ''].join(' ').trim());
   });
 
-  $('#tasks').onclick = ({ target }) => {
-    const clicked = target.closest('button');
-    if (!clicked) return;
-    const id = Number(clicked.closest('li').dataset.id);
-    if (clicked.classList.contains('time')) {
-      if (tracker.state().running.has(id)) tracker.stop([id]);
-      else tracker.start(id);
-      return;
-    }
-    const stars = store.get('stars') ?? [];
-    store.set('stars', stars.includes(id) ? stars.filter((star) => star !== id) : [...stars, id]);
-    show();
-  };
-  $('#stop-all').onclick = () => tracker.stop([...tracker.state().running.keys()]);
-  $('#search').oninput = show;
+  $('#stop-all').onclick = stopAll;
   $('#refresh-all').onclick = load;
-
-  const small = window.name === SMALL_WINDOW || matchMedia('(display-mode: standalone)').matches;
+  $('#open-new').onclick = () => newTask.open($('#search').value.trim());
+  $('#open-settings').onclick = () => settings.open();
   $('#open-window').hidden = small || !hasMouse();
-  $('#open-window').onclick = () => window.open('./', SMALL_WINDOW, 'popup,width=460,height=620');
-
-  $('#open-settings').onclick = () => {
-    showSettings();
-    $('#preferences').showModal();
+  $('#open-window').onclick = () => {
+    const place = Object.entries({ width: 440, height: 600, ...browser.get('window') });
+    window.open('./', SMALL_WINDOW, `popup,${place.map((pair) => pair.join('=')).join()}`);
   };
-  $('#close-settings').onclick = () => $('#preferences').close();
-  $('#test-beeps').onclick = () => beeper.test();
-  $('#allow-computer').onclick = () => allowComputer().then(showSettings);
-  $('#presence').onchange = () => {
-    const minutes = $('[name=minutes]');
-    if (minutes.validity.valid && minutes.value) {
-      presence.settings = { on: $('[name=on]').checked, minutes: Number(minutes.value) };
-    }
-    showSettings();
-    show();
-  };
-  $('#sign-out').onclick = async () => {
-    const { waiting } = tracker;
-    await cattr.signOut().catch(() => {});
-    tracker.forget();
-    leave(waiting ? text.waiting(waiting) : '');
-  };
-
-  $('#alert').oncancel = () => presence.forgetStopped();
+  if (window.name === SMALL_WINDOW) {
+    // It opens again where the person left it.
+    addEventListener('pagehide', () =>
+      browser.set('window', { left: screenX, top: screenY, width: innerWidth, height: innerHeight }),
+    );
+  }
 
   // The browser only lets a page make sounds after a click or a key.
   beeper.unlock();
   for (const event of ['click', 'keydown']) addEventListener(event, () => beeper.unlock().then(show));
 
-  $('main').hidden = false;
+  $('#timer').hidden = false;
   show();
   await load();
   ready = true;
-  if (permission === 'granted') await computer.watch();
+  await computer.start(show);
 
   // From here on, with what is running known, the signs count. A long absence ends in a question.
   presence.sign();
@@ -323,7 +243,7 @@ export async function openTimer({ session, store, version, leave }) {
     if (computer.active) presence.sign();
     presence.tick();
     const now = Date.now();
-    if (!document.hidden && now - loaded >= TASKS_PACE) load();
+    if (!document.hidden && now - loaded >= (store.get('tasks') ? TASKS_PACE : PACE)) load();
     else if (now - synced >= (document.hidden ? HIDDEN_PACE : PACE)) sync();
     show();
   };

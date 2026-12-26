@@ -3,11 +3,13 @@ import { once } from 'node:events';
 import { after, before, describe, test } from 'node:test';
 import * as playwright from 'playwright';
 import { createApp } from '../../src/server.js';
+import { startOfDay } from '../../public/time.js';
 import { startCattr } from '../cattr-server.js';
 
 const MINUTE = 60_000;
-const DESKTOP = { viewport: { width: 460, height: 620 } };
-const PHONE = { viewport: { width: 360, height: 700 }, hasTouch: true };
+// Without the transitions, a color is the final one as soon as it changes.
+const DESKTOP = { viewport: { width: 460, height: 620 }, reducedMotion: 'reduce' };
+const PHONE = { viewport: { width: 360, height: 700 }, reducedMotion: 'reduce', hasTouch: true };
 
 /** The whole app in a real browser, against the small Cattr of the tests. */
 export function suite(engine) {
@@ -37,7 +39,7 @@ export function suite(engine) {
       });
 
       /** Another browser, with the memory of its own. */
-      async function device(settings = DESKTOP, prepare = () => {}) {
+      async function device(settings = DESKTOP, prepare = () => {}, { broken = false } = {}) {
         // Firefox has no mobile emulation, and none of them hides the mouse without it.
         const mobile = settings === PHONE && engine !== 'firefox' ? { isMobile: true } : {};
         const context = await browser.newContext({ locale: 'en-US', ...settings, ...mobile });
@@ -48,7 +50,7 @@ export function suite(engine) {
           page.setDefaultTimeout(10_000);
           const errors = [];
           page.on('pageerror', (error) => errors.push(error));
-          t.after(() => assert.deepEqual(errors, []));
+          if (!broken) t.after(() => assert.deepEqual(errors, []));
           await prepare(page);
           await page.goto(address);
           return page;
@@ -73,7 +75,7 @@ export function suite(engine) {
         await page.fill('[name=server]', server);
         await page.fill('[name=email]', 'ana@example.org');
         await page.fill('[name=password]', password);
-        await page.click('#sign-in button');
+        await page.click('#sign-in .primary');
       };
       await enter('http://127.0.0.1:9', 'secret');
       await error.filter({ hasText: 'No answer' }).waitFor();
@@ -83,6 +85,8 @@ export function suite(engine) {
       await error.filter({ hasText: 'not valid' }).waitFor();
       await enter(cattr.address, 'wrong');
       await error.filter({ hasText: 'Wrong e-mail or password' }).waitFor();
+      await page.getByRole('button', { name: 'Show the password' }).click();
+      assert.equal(await page.getAttribute('[name=password]', 'type'), 'text');
       await enter(`${cattr.address}/dashboard`, 'secret');
       await ready(page);
 
@@ -116,18 +120,18 @@ export function suite(engine) {
       assert.equal(await all.isDisabled(), true);
 
       const [menu, logs] = [time(page, 'Fix the mobile menu'), time(page, 'Read the server logs')];
-      assert.equal(await color(menu), 'rgb(236, 245, 255)');
+      assert.equal(await color(menu), 'rgb(234, 243, 255)');
       await menu.hover();
-      assert.equal(await color(menu), 'rgb(31, 122, 224)');
+      assert.equal(await color(menu), 'rgb(23, 105, 209)');
       await menu.click();
       await logs.click();
       await page.locator('#count').filter({ hasText: '2 tasks running' }).waitFor();
       await page.waitForFunction(() => document.title === '(2) Cattr Timer');
-      assert.equal(await color(menu), 'rgb(70, 150, 43)');
-      assert.equal(await color(logs), 'rgb(104, 184, 76)', 'under the mouse, a lighter green');
-      assert.equal(await color(all), 'rgb(70, 150, 43)');
+      assert.equal(await color(menu), 'rgb(42, 134, 30)');
+      assert.equal(await color(logs), 'rgb(134, 212, 108)', 'under the mouse, a lighter green');
+      assert.equal(await color(all), 'rgb(42, 134, 30)');
       await all.hover();
-      assert.equal(await color(all), 'rgb(217, 65, 60)');
+      assert.equal(await color(all), 'rgb(207, 58, 53)');
       await page.waitForFunction(() => document.querySelector('#total').textContent >= '00:00:04');
 
       await menu.click();
@@ -162,7 +166,7 @@ export function suite(engine) {
         'Review the checkout flow',
       ]);
       await page.fill('#search', 'nothing like this');
-      await page.getByText('No task found.').waitFor();
+      await page.getByText('No task with “nothing like this”.').waitFor();
       await page.reload();
       await ready(page);
       assert.equal((await names())[0], 'Write the API tests');
@@ -203,7 +207,11 @@ export function suite(engine) {
       await question.dismiss();
 
       await context.setOffline(false);
-      await page.locator('#status').filter({ hasText: 'Time of today' }).waitFor({ timeout: 15_000 });
+      await page.waitForFunction(
+        () => !document.querySelector('#status').textContent,
+        {},
+        { timeout: 15_000 },
+      );
       assert.equal(cattr.records.length, 1);
       await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
       const closed = page.waitForEvent('close', { timeout: 5000 });
@@ -217,11 +225,17 @@ export function suite(engine) {
       await time(page, 'Read the server logs').click();
       await page.waitForTimeout(1100);
       await time(page, 'Fix the mobile menu').click();
-      await page.getByText('This server runs one task at a time').waitFor();
+      const notice = page.locator('#notices').getByText('This server runs one task at a time');
+      await notice.waitFor();
       await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
-      assert.equal(await time(page, 'Fix the mobile menu').getAttribute('aria-pressed'), 'true');
+      await page.getByRole('button', { name: 'Stop Fix the mobile menu' }).waitFor();
+      await page.getByRole('button', { name: 'Got it' }).first().click();
+      await notice.waitFor({ state: 'hidden' });
+      await page.reload();
+      await ready(page);
+      assert.equal(await notice.isVisible(), false, 'once is enough');
       await page.click('#open-settings');
-      await page.getByText('starting one stops the other').waitFor();
+      await page.locator('#overlap').getByText('starting one stops the other').waitFor();
     });
 
     test('an access that ended asks for the password again', async (t) => {
@@ -232,18 +246,289 @@ export function suite(engine) {
       await page.getByText('Sign in again').waitFor();
       await page.getByText('1 click has not reached Cattr yet').waitFor();
       await page.fill('[name=password]', 'secret');
-      await page.click('#sign-in button');
+      await page.click('#sign-in .primary');
       await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
       await settled(page);
       assert.equal(cattr.records.length, 1);
     });
 
-    test('the page speaks Portuguese', async (t) => {
+    test('the page speaks Portuguese, and the person can choose another language', async (t) => {
       const { signedIn } = await setup(t);
       const { page } = await signedIn({ ...DESKTOP, locale: 'pt-BR' });
       await page.getByText('Nada rodando').waitFor();
       assert.equal(await page.getAttribute('html', 'lang'), 'pt');
       assert.equal(await page.getAttribute('#search', 'placeholder'), 'Buscar…');
+      await page.click('#open-settings');
+      await page.getByLabel('Idioma').selectOption('English');
+      await page.getByText('Nothing running').waitFor();
+      await page.reload();
+      await page.getByText('Nothing running').waitFor();
+      assert.equal(await page.getAttribute('html', 'lang'), 'en');
+    });
+
+    test('the tabs show what has time today and what is running', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn();
+      const names = () => page.locator('#tasks .name').allTextContents();
+      const tab = (name) => page.getByRole('radio', { name });
+      await time(page, 'Read the server logs').click();
+      await time(page, 'Fix the mobile menu').click();
+      await page.waitForFunction(() => document.querySelector('#total').textContent >= '00:00:04');
+      await time(page, 'Fix the mobile menu').click();
+      await tab('Today').check();
+      assert.deepEqual(await names(), ['Fix the mobile menu', 'Read the server logs']);
+      await tab('Running').check();
+      assert.deepEqual(await names(), ['Read the server logs']);
+
+      // The search looks everywhere, and without it the tab comes back.
+      await page.fill('#search', 'api');
+      assert.deepEqual([await names(), await tab('All').isChecked()], [['Write the API tests'], true]);
+      await page.fill('#search', '');
+      assert.deepEqual([await names(), await tab('Running').isChecked()], [['Read the server logs'], true]);
+      await page.reload();
+      await ready(page);
+      assert.equal(await tab('Running').isChecked(), true);
+
+      // A task that stops does not leave from under the mouse right away.
+      await time(page, 'Read the server logs').click();
+      await page.getByRole('button', { name: 'Start Read the server logs' }).waitFor();
+      await page.waitForTimeout(1500);
+      assert.deepEqual(await names(), ['Read the server logs']);
+      await page.locator('#empty').getByText('Nothing running').waitFor();
+      await page.getByRole('button', { name: 'See all the tasks' }).click();
+      assert.equal((await names()).length, 5);
+    });
+
+    test('a task closed in the panel keeps its time of today in sight', async (t) => {
+      const { cattr, device } = await setup(t);
+      const from = startOfDay(Date.now());
+      cattr.records.push({ id: 1, task_id: 6, user_id: 2, from, to: from + MINUTE });
+      const { page } = await device();
+      await signIn(page, cattr);
+      const names = () => page.locator('#tasks .name').allTextContents();
+      assert.equal((await names()).length, 5);
+      await page.getByRole('radio', { name: 'Today' }).check();
+      assert.deepEqual(await names(), ['Old closed task']);
+      await page.fill('#search', 'closed');
+      assert.deepEqual(await names(), ['Old closed task'], 'the search finds it too');
+    });
+
+    test('while the first tasks do not come, the list shows its shape', async (t) => {
+      const { cattr, device } = await setup(t);
+      let release;
+      cattr.hold = (path) => path === 'tasks/list' && new Promise((resolve) => (release = resolve));
+      const { page } = await device();
+      await enter(page, cattr);
+      await page.locator('#timer.loading').waitFor();
+      const shape = await page.locator('#tasks').evaluate((list) => {
+        const { backgroundImage } = getComputedStyle(list);
+        return [backgroundImage.includes('gradient'), list.clientHeight > 100];
+      });
+      assert.deepEqual(shape, [true, true]);
+      assert.equal(await page.locator('#empty').isVisible(), false);
+      cattr.hold = () => undefined;
+      release();
+      await ready(page);
+      assert.equal(await page.locator('#timer.loading').count(), 0);
+    });
+
+    test('until the tasks come, the app does not say that there are none', async (t) => {
+      const { cattr, device } = await setup(t);
+      cattr.trouble = (path) => (['status', 'auth/login'].includes(path) ? undefined : 'drop');
+      const { page } = await device();
+      await enter(page, cattr);
+      await page.locator('#status').getByText('No answer from Cattr').waitFor();
+      await page.waitForTimeout(1500);
+      assert.equal(await page.getByText('You have no open task').isVisible(), false);
+      assert.equal(await page.locator('#timer.loading').count(), 1);
+      cattr.trouble = () => undefined;
+      await page.locator('#tasks li').first().waitFor({ timeout: 15_000 });
+    });
+
+    test('a browser that keeps nothing says what is missing', async (t) => {
+      const { device } = await setup(t);
+      const { page } = await device(DESKTOP, (page) => page.addInitScript(withoutMemory), { broken: true });
+      await page.getByText('Allow cookies and site data').waitFor();
+    });
+
+    test('a server that does not answer does not hold the sign-out', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      cattr.hold = () => new Promise(() => {});
+      await page.click('#open-settings');
+      await page.click('#sign-out');
+      await page.locator('#sign-in').waitFor({ timeout: 6000 });
+    });
+
+    test('a refusal that comes again can be dismissed again', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      cattr.trouble = (path) =>
+        path === 'time-intervals/create' ? [403, 'authorization.forbidden'] : undefined;
+      await time(page, 'Read the server logs').click();
+      const notice = page.getByText('Cattr refused to start “Read the server logs”');
+      await notice.waitFor();
+      // Another window dismissed it, and the same refusal came before this one looked.
+      await page.evaluate(() => {
+        const key = Object.keys(localStorage).find((name) => name.includes(':notices.'));
+        localStorage.setItem(`${key}-again`, localStorage.getItem(key));
+        localStorage.removeItem(key);
+      });
+      await page.waitForTimeout(1500);
+      await page.getByRole('button', { name: 'Dismiss' }).click();
+      await notice.waitFor({ state: 'hidden' });
+    });
+
+    test('a task that does not exist yet is created in a project and starts', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page, context } = await signedIn();
+      const form = page.locator('#new-task');
+      await page.getByRole('radio', { name: 'Today' }).check();
+      await page.fill('#search', 'Answer the customer');
+      await page.getByRole('button', { name: 'Create “Answer the customer”' }).waitFor();
+      await page.keyboard.press('Enter'); // The same as the click.
+      assert.equal(await form.getByLabel('Name').inputValue(), 'Answer the customer');
+      await form.getByLabel('Project').selectOption('Internal tools');
+      await form.getByLabel('Description').fill('By phone');
+      await form.getByRole('button', { name: 'Create and start' }).click();
+      await page.getByRole('button', { name: 'Stop Answer the customer' }).waitFor();
+      assert.deepEqual([await form.isVisible(), await page.inputValue('#search')], [false, '']);
+      const today = page.getByRole('radio', { name: 'Today' });
+      assert.equal(await today.isChecked(), true, 'the task is there too');
+      await settled(page);
+      const { id, ...task } = cattr.tasks.at(-1);
+      assert.deepEqual(task, {
+        name: 'Answer the customer',
+        project: 2,
+        open: true,
+        users: [2],
+        description: 'By phone',
+      });
+      assert.equal(cattr.records.at(-1).task_id, id);
+
+      // What went wrong is told, and what was written stays.
+      await page.getByRole('button', { name: 'New task' }).click();
+      assert.equal(await form.getByLabel('Project').inputValue(), '2', 'the same project as before');
+      await form.getByLabel('Name').fill('Send the report');
+      cattr.closedProjects = [2];
+      await form.getByRole('button', { name: 'Only create' }).click();
+      await form.getByText('You are not allowed to create tasks in this project').waitFor();
+      cattr.closedProjects = [];
+      await context.setOffline(true);
+      await form.getByRole('button', { name: 'Only create' }).click();
+      await form.getByText('No answer from Cattr').waitFor();
+      await context.setOffline(false);
+      await form.getByRole('button', { name: 'Only create' }).click();
+      await page.getByRole('button', { name: 'Start Send the report' }).waitFor();
+      assert.deepEqual([await form.isVisible(), await today.isChecked()], [false, false]);
+    });
+
+    test('"Stop all" can be undone', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn();
+      await time(page, 'Read the server logs').click();
+      await time(page, 'Fix the mobile menu').click();
+      await page.locator('#count').filter({ hasText: '2 tasks running' }).waitFor();
+      await page.click('#stop-all');
+      await page.getByText('2 tasks stopped.').waitFor();
+      await page.getByRole('button', { name: 'Start again' }).click();
+      await page.locator('#count').filter({ hasText: '2 tasks running' }).waitFor();
+      assert.equal(await page.getByText('2 tasks stopped.').isVisible(), false);
+    });
+
+    test('the keyboard is enough', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn();
+      const focused = () => page.evaluate(() => document.activeElement.title || document.activeElement.id);
+      await page.locator('#count').click();
+      await page.keyboard.type('api');
+      assert.equal(await page.inputValue('#search'), 'api', 'the first letter already goes to the search');
+      await page.keyboard.press('Enter');
+      assert.equal(await focused(), 'Start Write the API tests');
+      await page.keyboard.press('Enter');
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
+      await page.keyboard.press('Escape');
+      assert.deepEqual([await page.inputValue('#search'), await focused()], ['', 'search']);
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await focused(), 'Start Read the server logs');
+
+      // The key that closes a window does not touch what is behind it.
+      await page.fill('#search', 'api');
+      await page.click('#open-settings');
+      await page.locator('#presence h3').click();
+      await page.keyboard.type('x');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#preferences').isVisible(), false);
+      assert.equal(await page.inputValue('#search'), 'api');
+      await page.fill('#search', '');
+
+      const star = page.getByRole('button', { name: 'Keep Write the API tests at the top' });
+      await star.focus();
+      await page.keyboard.press('Space');
+      assert.equal((await page.locator('#tasks .name').allTextContents())[0], 'Write the API tests');
+      assert.equal(await focused(), 'Keep Write the API tests at the top', 'the focus goes with the task');
+    });
+
+    test('the theme follows the system until the person chooses one', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page, open } = await signedIn({ ...DESKTOP, colorScheme: 'dark' });
+      const theme = (window = page) => window.getAttribute('html', 'data-theme');
+      const other = await open();
+      await time(page, 'Read the server logs').click();
+      assert.equal(await theme(), 'dark');
+      assert.deepEqual(await page.evaluate(faintTexts), []);
+      await page.click('#open-settings');
+      assert.deepEqual(await page.evaluate(faintTexts), []);
+      await page.getByRole('radio', { name: 'Light' }).check();
+      assert.equal(await theme(), 'light');
+      assert.deepEqual(await page.evaluate(faintTexts), []);
+      await other.locator('html[data-theme=light]').waitFor();
+      await page.reload();
+      assert.equal(await theme(), 'light');
+      await ready(page);
+      assert.deepEqual(await page.evaluate(faintTexts), []);
+      await page.click('#open-settings');
+      await page.getByRole('radio', { name: 'Auto' }).check();
+      assert.equal(await theme(), 'dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.locator('html[data-theme=light]').waitFor();
+    });
+
+    test('everything fits in a window of any size', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      cattr.projects[1] = 'A customer with a long name > An even longer project';
+      cattr.tasks[2].name = 'AMenuWithoutASingleSpaceInItsNameThatNobodyWouldReadButSomebodyWillWrite';
+      const { page } = await signedIn();
+      await time(page, 'Read the server logs').click();
+      for (const [width, height] of [
+        [250, 260],
+        [320, 480],
+        [460, 620],
+        [800, 300],
+        [1280, 800],
+      ]) {
+        await page.setViewportSize({ width, height });
+        const size = `${width} × ${height}`;
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          true,
+          size,
+        );
+        for (const place of ['#stop-all', '#tasks li:last-child .time', '#tasks li:first-child .time']) {
+          await page.locator(place).click({ trial: true });
+        }
+        for (const [button, dialog] of [
+          ['#open-new', '#new-task'],
+          ['#open-settings', '#preferences'],
+        ]) {
+          await page.click(button);
+          for (const control of await page.locator(`${dialog} :is(button, select, a):visible`).all()) {
+            await control.click({ trial: true });
+          }
+          await page.click(`${dialog} .close`);
+        }
+      }
     });
 
     test('the small window opens signed in, with the same tasks', async (t) => {
@@ -333,6 +618,17 @@ export function suite(engine) {
       assert.ok(Math.abs(to - from - 72 * 60) < 30, `72 minutes, and not ${(to - from) / 60}`);
     });
 
+    test('a computer without sound is told apart from a page that waits for a click', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, (page) => page.addInitScript(withoutSound));
+      await time(page, 'Read the server logs').click();
+      const notices = page.locator('#notices');
+      await notices.getByText('nowhere to play the beeps').waitFor();
+      assert.equal(await notices.getByText('Click anywhere').isVisible(), false);
+      await notices.locator('section').filter({ hasText: 'nowhere' }).getByRole('button').click();
+      await notices.getByText('nowhere to play the beeps').waitFor({ state: 'hidden' });
+    });
+
     test('closed for an hour, it asks when it opens again', async (t) => {
       const { cattr, signedIn } = await setup(t);
       const { page, open } = await signedIn();
@@ -365,12 +661,13 @@ export function suite(engine) {
       await time(page, 'Read the server logs').click();
       await other.locator('#count').filter({ hasText: '1 task running' }).waitFor();
       await page.clock.fastForward(10 * MINUTE); // The clock belongs to both windows.
-      await Promise.all([page, other].map((window) => window.getByText('Are you there?').waitFor()));
+      const alerts = [page, other].map((window) => window.locator('#alert'));
+      await Promise.all(alerts.map((alert) => alert.getByText('Are you there?').waitFor()));
       await page.waitForTimeout(1500);
       const tones = await Promise.all([page, other].map((window) => window.evaluate(() => window.tones)));
       assert.deepEqual(tones.sort(), [0, 4]);
       await moveMouse(other);
-      for (const window of [page, other]) await window.locator('#alert').waitFor({ state: 'hidden' });
+      for (const alert of alerts) await alert.waitFor({ state: 'hidden' });
     });
 
     test('turned off in the settings, it never checks', async (t) => {
@@ -452,11 +749,15 @@ const color = (locator) => locator.evaluate((element) => getComputedStyle(elemen
 /** Waits until the app has read everything. To open it is a sign of the person, and it counts at that moment. */
 const ready = (page) => page.locator('main:has(#tasks li) #refresh-all:not(.busy)').waitFor();
 
-async function signIn(page, cattr) {
+async function enter(page, cattr) {
   await page.fill('[name=server]', cattr.address);
   await page.fill('[name=email]', 'ana@example.org');
   await page.fill('[name=password]', 'secret');
-  await page.click('#sign-in button');
+  await page.click('#sign-in .primary');
+}
+
+async function signIn(page, cattr) {
+  await enter(page, cattr);
   await ready(page);
 }
 
@@ -474,6 +775,32 @@ const settled = (page) =>
 
 // These functions run inside the page.
 
+/** The texts whose color is too close to the one behind them. 4.5 to 1 is what the accessibility rules ask for. */
+function faintTexts() {
+  const parts = (color) => color.match(/[\d.]+/g).map(Number);
+  const light = (color) => {
+    const [r, g, b] = parts(color).map((part) => {
+      const value = part / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const behind = (element) => {
+    const { backgroundColor } = getComputedStyle(element);
+    return parts(backgroundColor)[3] === 0 ? behind(element.parentElement) : backgroundColor;
+  };
+  return [...document.querySelectorAll('body *')]
+    .filter((element) => [...element.childNodes].some((node) => node.nodeType === 3 && node.data.trim()))
+    .filter(
+      (element) => element.checkVisibility() && !element.closest(':disabled, .unseen, option, template'),
+    )
+    .map((element) => {
+      const [a, b] = [light(getComputedStyle(element).color), light(behind(element))].sort((x, y) => y - x);
+      return [(a + 0.05) / (b + 0.05), element.textContent.trim()];
+    })
+    .filter(([contrast]) => contrast < 4.5);
+}
+
 function withoutMouse() {
   const original = window.matchMedia.bind(window);
   window.matchMedia = (query) => (query.includes('any-hover') ? { matches: false } : original(query));
@@ -489,6 +816,20 @@ function soundFollowsClock() {
     resume: { value: ready },
     suspend: { value: ready },
   });
+}
+
+/** What a browser does when the person blocks the cookies and the data of the sites. */
+function withoutMemory() {
+  Object.defineProperty(window, 'localStorage', {
+    get() {
+      throw new DOMException('Access is denied', 'SecurityError');
+    },
+  });
+}
+
+/** What Firefox does in a computer with nowhere to play: the sound never starts. */
+function withoutSound() {
+  AudioContext.prototype.resume = () => new Promise(() => {});
 }
 
 /** The beeps that are going to sound. With two windows, the one that gives way cancels its own before the first. */

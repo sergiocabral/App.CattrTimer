@@ -2,19 +2,25 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Run several Cattr tasks at the same time, from any browser." />
     <meta name="theme-color" content="#ffffff" />
     <title>Cattr Timer</title>
     <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icons/icon-180.png" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="stylesheet" href="style.css" />
+    <script src="theme.js"></script>
     <script type="module" src="app.js"></script>
   </head>
   <body>
     <svg hidden>
-      <symbol id="icon-refresh" viewBox="0 0 24 24">
-        <path d="M20 12a8 8 0 1 1-2.3-5.7M20 3v4.5h-4.5" />
+      <symbol id="icon-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m16 16 4.5 4.5" />
+      </symbol>
+      <symbol id="icon-new" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14" />
       </symbol>
       <symbol id="icon-window" viewBox="0 0 24 24">
         <path d="M13 4h7v7M20 4l-9 9M10 5H5v14h14v-5" />
@@ -24,103 +30,280 @@
         <circle cx="16" cy="7" r="2.5" />
         <circle cx="8" cy="17" r="2.5" />
       </symbol>
+      <symbol id="icon-refresh" viewBox="0 0 24 24">
+        <path d="M19.6 15a8 8 0 1 1-1.9-8.4L21 10M21 4.5V10h-5.5" />
+      </symbol>
       <symbol id="icon-star" viewBox="0 0 24 24">
         <path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" />
       </symbol>
       <symbol id="icon-stop" viewBox="0 0 24 24">
         <rect x="6" y="6" width="12" height="12" rx="1.5" />
       </symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24">
+        <path d="m6 6 12 12M18 6 6 18" />
+      </symbol>
+      <symbol id="icon-eye" viewBox="0 0 24 24">
+        <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+        <circle cx="12" cy="12" r="2.8" />
+      </symbol>
     </svg>
 
-    <form id="sign-in" hidden>
-      <img src="icons/icon.svg" alt="" width="56" height="56" />
-      <h1>Cattr Timer</h1>
-      <p data-text="signInHelp"></p>
-      <label>
-        <span data-text="server"></span>
-        <input
-          name="server"
-          type="text"
-          inputmode="url"
-          autocomplete="url"
-          autocapitalize="none"
-          spellcheck="false"
-          placeholder="https://cattr.example.org"
-          required
-        />
-      </label>
-      <label>
-        <span data-text="email"></span>
-        <input name="email" type="email" autocomplete="username" required />
-      </label>
-      <label>
-        <span data-text="password"></span>
-        <input name="password" type="password" autocomplete="current-password" required />
-      </label>
-      <p class="error" role="alert"></p>
-      <button class="primary" data-text="signIn"></button>
-    </form>
-
-    <main hidden>
-      <header>
-        <input id="search" type="search" data-hint="search" autocomplete="off" spellcheck="false" />
-        <button id="refresh-all" class="round" type="button" data-label="refresh">
-          <svg><use href="#icon-refresh" /></svg>
-        </button>
-        <button id="open-window" class="round" type="button" data-label="window" hidden>
-          <svg><use href="#icon-window" /></svg>
-        </button>
-        <button id="open-settings" class="round" type="button" data-label="settings">
-          <svg><use href="#icon-settings" /></svg>
-        </button>
-      </header>
-      <div id="notices" role="status"></div>
-      <ul id="tasks"></ul>
-      <p id="empty" hidden></p>
-      <footer>
-        <div>
-          <strong id="count"></strong>
-          <span id="status"></span>
+    <main>
+      <form id="sign-in" class="card" hidden>
+        <img src="icons/icon.svg" alt="" width="60" height="60" />
+        <h1>Cattr Timer</h1>
+        <p data-text="tagline"></p>
+        <div class="field">
+          <label for="server" data-text="server"></label>
+          <input
+            id="server"
+            name="server"
+            type="text"
+            inputmode="url"
+            autocomplete="url"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="https://cattr.example.org"
+            required
+          />
         </div>
-        <button id="stop-all" type="button">
-          <svg><use href="#icon-stop" /></svg>
-          <span id="total"></span>
-        </button>
-      </footer>
+        <div class="field">
+          <label for="email" data-text="email"></label>
+          <input id="email" name="email" type="email" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="password" data-text="password"></label>
+          <div class="joined">
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+            />
+            <button
+              id="show-password"
+              class="icon"
+              type="button"
+              data-label="showPassword"
+              aria-pressed="false"
+            >
+              <svg><use href="#icon-eye" /></svg>
+            </button>
+          </div>
+        </div>
+        <p class="error" role="alert"></p>
+        <button class="primary" data-text="signIn"></button>
+        <small>
+          <span data-text="privacy"></span>
+          <a
+            href="https://github.com/sergiocabral/App.CattrTimer"
+            target="_blank"
+            rel="noreferrer"
+            data-text="sourceCode"
+          ></a>
+        </small>
+      </form>
+
+      <div id="timer" class="card" hidden>
+        <h1 class="unseen">Cattr Timer</h1>
+        <div id="view">
+          <header>
+            <div class="bar">
+              <div class="search">
+                <svg><use href="#icon-search" /></svg>
+                <input
+                  id="search"
+                  type="search"
+                  data-hint="search"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  enterkeyhint="search"
+                />
+              </div>
+              <button id="open-new" class="round primary" type="button" data-label="newTask">
+                <svg><use href="#icon-new" /></svg>
+              </button>
+              <button id="open-window" class="round" type="button" data-label="window" hidden>
+                <svg><use href="#icon-window" /></svg>
+              </button>
+              <button id="open-settings" class="round" type="button" data-label="settings">
+                <svg><use href="#icon-settings" /></svg>
+              </button>
+            </div>
+            <div class="tabs">
+              <fieldset id="tabs">
+                <legend class="unseen" data-text="which"></legend>
+                <label>
+                  <input type="radio" name="tab" value="all" autocomplete="off" />
+                  <span data-text="tabAll"></span>
+                </label>
+                <label>
+                  <input type="radio" name="tab" value="today" autocomplete="off" />
+                  <span data-text="tabToday"></span>
+                </label>
+                <label>
+                  <input type="radio" name="tab" value="running" autocomplete="off" />
+                  <span><span data-text="tabRunning"></span> <b id="badge" hidden></b></span>
+                </label>
+              </fieldset>
+              <button id="refresh-all" class="icon" type="button" data-label="refresh">
+                <svg><use href="#icon-refresh" /></svg>
+              </button>
+            </div>
+          </header>
+          <ul id="tasks"></ul>
+          <div id="empty" hidden>
+            <p></p>
+            <div class="actions"></div>
+          </div>
+        </div>
+        <div id="notices" role="status"></div>
+        <footer>
+          <div>
+            <p><strong id="total"></strong> <span data-text="today"></span></p>
+            <p id="count"></p>
+            <p id="status" role="status"></p>
+          </div>
+          <button id="stop-all" type="button">
+            <svg><use href="#icon-stop" /></svg>
+            <span data-text="stopAll"></span>
+          </button>
+        </footer>
+      </div>
     </main>
 
-    <dialog id="alert" aria-labelledby="alert-title">
+    <dialog id="alert" aria-labelledby="alert-title" aria-describedby="alert-text">
       <h2 id="alert-title"></h2>
+      <strong id="alert-time" role="timer"></strong>
       <p id="alert-text"></p>
       <div class="actions"></div>
     </dialog>
 
-    <dialog id="preferences" aria-labelledby="preferences-title">
-      <h2 id="preferences-title" data-text="settings"></h2>
-      <section id="presence">
-        <label class="switch">
-          <input name="on" type="checkbox" />
-          <span data-text="presenceOn"></span>
-        </label>
-        <p data-text="presenceHelp"></p>
-        <label class="line">
-          <span data-text="presenceMinutes"></span>
-          <input name="minutes" type="number" min="1" max="240" step="1" inputmode="numeric" />
-        </label>
-        <p id="computer"></p>
-        <div class="actions">
-          <button id="test-beeps" type="button" data-text="testBeeps"></button>
-          <button id="allow-computer" type="button" data-text="computerAllow" hidden></button>
+    <dialog id="new-task" class="page" aria-labelledby="new-task-title" closedby="any">
+      <form>
+        <header>
+          <h2 id="new-task-title" data-text="newTask"></h2>
+          <button class="icon close" type="button" data-label="close">
+            <svg><use href="#icon-close" /></svg>
+          </button>
+        </header>
+        <div class="body">
+          <div class="field">
+            <label for="task-name" data-text="taskName"></label>
+            <input
+              id="task-name"
+              name="task"
+              type="text"
+              maxlength="255"
+              autocomplete="off"
+              enterkeyhint="done"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="task-project" data-text="project"></label>
+            <select id="task-project" name="project" required></select>
+          </div>
+          <div class="field">
+            <label for="task-description" data-text="description"></label>
+            <textarea id="task-description" name="description" rows="2"></textarea>
+          </div>
+          <p class="error" role="alert"></p>
+          <div class="actions">
+            <button class="primary" value="start" data-text="createAndStart"></button>
+            <button value="create" data-text="createOnly"></button>
+          </div>
         </div>
-      </section>
-      <section>
-        <p id="account"></p>
-        <p id="overlap"></p>
-        <p id="version"></p>
-      </section>
-      <div class="actions">
-        <button id="sign-out" type="button" data-text="signOut"></button>
-        <button id="close-settings" class="primary" type="button" data-text="close"></button>
+      </form>
+    </dialog>
+
+    <dialog id="preferences" class="page" aria-labelledby="preferences-title" closedby="any">
+      <header>
+        <h2 id="preferences-title" data-text="settings"></h2>
+        <button id="close-settings" class="icon close" type="button" data-label="close">
+          <svg><use href="#icon-close" /></svg>
+        </button>
+      </header>
+      <div class="body">
+        <section>
+          <h3 data-text="appearance"></h3>
+          <div class="line">
+            <span id="theme-title" data-text="theme"></span>
+            <div id="theme" class="choice" role="radiogroup" aria-labelledby="theme-title">
+              <label>
+                <input type="radio" name="theme" value="auto" autocomplete="off" />
+                <span data-text="themeAuto"></span>
+              </label>
+              <label>
+                <input type="radio" name="theme" value="light" autocomplete="off" />
+                <span data-text="themeLight"></span>
+              </label>
+              <label>
+                <input type="radio" name="theme" value="dark" autocomplete="off" />
+                <span data-text="themeDark"></span>
+              </label>
+            </div>
+          </div>
+          <label class="line">
+            <span data-text="language"></span>
+            <select id="language" autocomplete="off">
+              <option value="" data-text="languageAuto"></option>
+              <option value="en" lang="en">English</option>
+              <option value="pt" lang="pt">Português</option>
+            </select>
+          </label>
+        </section>
+        <section id="presence">
+          <h3 data-text="presence"></h3>
+          <label class="line">
+            <span data-text="presenceOn"></span>
+            <input class="switch" name="on" type="checkbox" role="switch" autocomplete="off" />
+          </label>
+          <label class="line">
+            <span data-text="presenceMinutes"></span>
+            <input
+              name="minutes"
+              type="number"
+              min="1"
+              max="240"
+              step="1"
+              inputmode="numeric"
+              autocomplete="off"
+              required
+            />
+          </label>
+          <p data-text="presenceHelp"></p>
+          <p id="computer"></p>
+          <div class="actions">
+            <button id="allow-computer" type="button" data-text="computerAllow" hidden></button>
+            <button id="test-beeps" type="button" data-text="testBeeps"></button>
+          </div>
+        </section>
+        <section>
+          <h3 data-text="account"></h3>
+          <p>
+            <span id="account"></span><br />
+            <a id="panel" target="_blank" rel="noreferrer"></a>
+          </p>
+          <p id="overlap"></p>
+          <p id="still-running" hidden></p>
+          <div class="actions">
+            <button id="sign-out" type="button" data-text="signOut"></button>
+          </div>
+        </section>
+        <small>
+          <span id="version"></span> ·
+          <a
+            href="https://github.com/sergiocabral/App.CattrTimer"
+            target="_blank"
+            rel="noreferrer"
+            data-text="sourceCode"
+          ></a>
+        </small>
       </div>
     </dialog>
 
@@ -128,14 +311,19 @@
       <li>
         <div>
           <span class="name"></span>
-          <span class="project"></span>
+          <span class="project"><i></i><span></span><time></time></span>
+          <span class="unseen"></span>
         </div>
-        <button class="star" type="button">
+        <button class="icon star" type="button">
           <svg><use href="#icon-star" /></svg>
         </button>
         <button class="time" type="button"></button>
       </li>
     </template>
     <noscript>Cattr Timer needs JavaScript.</noscript>
+    <p id="no-memory" hidden>
+      Cattr Timer keeps its data in this browser, and the browser is blocking it. Allow cookies and site data
+      for this page and open it again.
+    </p>
   </body>
 </html>

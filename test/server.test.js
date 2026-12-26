@@ -34,22 +34,16 @@ test('every file that the page needs is there', async (t) => {
   const manifest = await (await fetch(`${url}/manifest.webmanifest`)).json();
   const linked = [...page.matchAll(/(?:src|href)="([^"#]+)"/g)].map(([, path]) => path);
   const icons = manifest.icons.map(({ src }) => src);
-  const modules = [];
-  for (const path of [
-    'app.js',
-    'timer.js',
-    'tracker.js',
-    'presence.js',
-    'beeper.js',
-    'computer.js',
-    'dom.js',
-  ]) {
-    const code = await (await fetch(`${url}/${path}`)).text();
-    modules.push(...[...code.matchAll(/(?:from|Worker\()\s*'(?:\.\/)?([\w.]+)'/g)].map(([, name]) => name));
+  const paths = new Set([...linked.filter((path) => !path.startsWith('https://')), ...icons]);
+  for (const path of paths) {
+    const response = await fetch(`${url}/${path}`);
+    assert.equal(response.status, 200, path);
+    if (!path.endsWith('.js')) continue;
+    // The set grows while the loop runs, until every module that another one asks for was asked too.
+    const code = await response.text();
+    for (const [, name] of code.matchAll(/(?:from|Worker\()\s*'(?:\.\/)?([\w.-]+)'/g)) paths.add(name);
   }
-  const paths = new Set([...linked, ...icons, ...modules]);
-  assert.ok(paths.size > 18);
-  for (const path of paths) assert.equal((await fetch(`${url}/${path}`)).status, 200, path);
+  assert.ok(paths.size > 24, [...paths].join());
 });
 
 test('the browser runs only what comes from the app and always checks for a new version', async (t) => {

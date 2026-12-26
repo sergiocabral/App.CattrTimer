@@ -1,11 +1,10 @@
-import { $, text, translate } from './dom.js';
+import { $, browser, text, translate } from './dom.js';
 import { findServer, signIn } from './cattr.js';
 import { Store } from './store.js';
 import { openTimer } from './timer.js';
 
 const APP = 'cattr-timer';
 
-const browser = new Store(localStorage, APP);
 const config = await fetch('config.json').then(
   (response) => response.json(),
   () => ({}),
@@ -30,11 +29,17 @@ function mixed(address) {
 function showSignIn(message) {
   const form = $('#sign-in');
   const last = browser.get('login');
-  const submit = $('button', form);
+  const submit = $('button.primary', form);
+  const show = $('#show-password');
   form.server.value = last?.server ?? config.server ?? '';
   form.email.value = last?.email ?? '';
   $('.error', form).textContent = message ?? '';
   form.hidden = false;
+  show.onclick = () => {
+    const hidden = form.password.type === 'password';
+    form.password.type = hidden ? 'text' : 'password';
+    show.ariaPressed = String(hidden);
+  };
   [form.server, form.email, form.password].find((field) => !field.value)?.focus();
 
   form.onsubmit = async (event) => {
@@ -82,6 +87,7 @@ function open(session) {
       sessionStorage.setItem(APP, message);
       restart();
     },
+    reopen: restart,
   });
 }
 

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { languages, pick } from '../public/languages.js';
 
-const read = (name) => readFileSync(new URL(`../public/${name}`, import.meta.url), 'utf8');
+const folder = new URL('../public/', import.meta.url);
+const read = (name) => readFileSync(new URL(name, folder), 'utf8');
 
 test('every language has the same texts, with the same values', () => {
   const shape = (texts) =>
@@ -15,7 +16,9 @@ test('every language has the same texts, with the same values', () => {
 
 test('the screens use texts that exist, and no text is left over', () => {
   const page = [...read('index.html').matchAll(/data-(?:text|label|hint)="(\w+)"/g)];
-  const code = [...`${read('app.js')}${read('timer.js')}`.matchAll(/\btext\.(\w+)/g)];
+  const scripts = readdirSync(folder).filter((name) => name.endsWith('.js'));
+  const screens = scripts.map(read).filter((script) => script.includes("from './dom.js'"));
+  const code = screens.flatMap((script) => [...script.matchAll(/\btext\.(\w+)/g)]);
   const used = new Set([...page, ...code].map(([, key]) => key));
   assert.deepEqual([...used].sort(), Object.keys(languages.en).sort());
 });

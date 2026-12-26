@@ -1,7 +1,27 @@
 import { languages, pick } from './languages.js';
+import { Store } from './store.js';
+import { startOfDay } from './time.js';
 
-export const language = pick(navigator.languages);
+/** What this browser remembers, whoever is signed in. */
+export const browser = new Store(localStorage, 'cattr-timer');
+
+export const language = pick([browser.get('language') ?? '', ...navigator.languages]);
 export const text = languages[language];
+
+/** With the habits of the country, such as the hours in 12 or 24. */
+const locale = navigator.languages.find((tag) => pick([tag]) === language && tag.startsWith(language));
+
+/** An hour, with the day if it is not today. */
+export function when(time, timeStyle = 'medium') {
+  const today = time >= startOfDay(Date.now());
+  return new Intl.DateTimeFormat(locale ?? language, {
+    timeStyle,
+    ...(!today && { dateStyle: 'short' }),
+  }).format(time);
+}
+
+/** Without a mouse it is a phone or a tablet. */
+export const hasMouse = () => matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -16,10 +36,16 @@ export function label(element, value) {
   element.setAttribute('aria-label', value);
 }
 
-export function button(caption, action, className = '') {
-  const element = document.createElement('button');
-  Object.assign(element, { type: 'button', textContent: caption, className, onclick: action });
-  return element;
+/** The buttons of a list of captions and actions. The first one stands out. */
+export function buttons(actions, after = () => {}) {
+  return actions.map(([caption, action], index) => {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.textContent = caption;
+    if (!index) element.className = 'primary';
+    element.onclick = () => (action(), after());
+    return element;
+  });
 }
 
 /** Puts the fixed texts of the page in the language of the person. */

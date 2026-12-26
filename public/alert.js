@@ -1,0 +1,54 @@
+import { $, buttons, text, when, write } from './dom.js';
+import { SECOND, clock } from './time.js';
+
+/** The window over the others that belongs to the presence check: the countdown, the question and the news. */
+export function presenceAlert({ presence, start, change }) {
+  const dialog = $('#alert');
+
+  function again() {
+    for (const taskId of presence.stopped.tasks) start(taskId);
+    presence.forgetStopped();
+  }
+
+  const kinds = {
+    countdown: () => ({ title: text.areYouThere, actions: [[text.here, () => presence.sign()]] }),
+    question: () => ({
+      title: text.away,
+      actions: [
+        [text.stopAt(when(presence.question, 'short')), () => presence.answer(true)],
+        [text.keep, () => presence.answer(false)],
+      ],
+    }),
+    stopped: () => ({
+      title: text.stoppedTitle,
+      actions: [
+        [text.restart, again],
+        [text.close, () => presence.forgetStopped()],
+      ],
+    }),
+  };
+
+  dialog.oncancel = () => presence.forgetStopped();
+
+  /** Shows what there is to say, and returns the time that is left in a countdown. */
+  return function show() {
+    const { countdown, question, stopped } = presence;
+    const kind = countdown ? 'countdown' : question ? 'question' : stopped ? 'stopped' : '';
+    const left = countdown ? clock(Math.max(0, (countdown - Date.now()) / SECOND)).slice(3) : '';
+    // The key Esc closes the window, and the question still needs an answer.
+    if (dialog.className !== kind || (kind && !dialog.open)) {
+      dialog.className = kind;
+      dialog.close();
+      if (!kind) return left;
+      const { title, actions } = kinds[kind]();
+      $('h2', dialog).textContent = title;
+      $('.actions', dialog).replaceChildren(...buttons(actions, change));
+      dialog.showModal();
+    }
+    write($('#alert-time'), left);
+    if (countdown) write($('p', dialog), text.countdown);
+    else if (question) write($('p', dialog), text.question(when(question, 'short')));
+    else if (stopped) write($('p', dialog), text.stopped(when(stopped.at, 'short')));
+    return left;
+  };
+}

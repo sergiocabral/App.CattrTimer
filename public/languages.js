@@ -3,12 +3,15 @@
 const plural = (count, one, many) => (count === 1 ? one : many.replace('#', count));
 
 const en = {
+  tagline: 'Sign in with the address, the e-mail and the password of your Cattr panel.',
   signIn: 'Sign in',
   signingIn: 'Signing in…',
-  signInHelp: 'Use the address, the e-mail and the password of your Cattr panel.',
   server: 'Server address',
   email: 'E-mail',
   password: 'Password',
+  showPassword: 'Show the password',
+  privacy: 'Your browser talks directly to your Cattr, and the password is not kept.',
+  sourceCode: 'Source code',
   badAddress: 'This address is not valid.',
   noServer: 'No answer from this address. Check the address and your connection.',
   notCattr: 'This address answers, but it is not a Cattr server.',
@@ -25,36 +28,77 @@ const en = {
     ),
 
   search: 'Search…',
-  refresh: 'Refresh',
+  newTask: 'New task',
   window: 'Open in a small window',
   settings: 'Settings',
+  refresh: 'Refresh',
+  close: 'Close',
+  which: 'Which tasks to show',
+  tabAll: 'All',
+  tabToday: 'Today',
+  tabRunning: 'Running',
   star: (task) => `Keep ${task} at the top`,
   start: (task) => `Start ${task}`,
   stop: (task) => `Stop ${task}`,
+  since: (time) => `since ${time}`,
+  spent: (hours, minutes) => `${hours} h ${minutes} min today`,
+  noTasks: 'You have no open task in Cattr.',
+  nothingToday: 'No time today yet.',
+  notFound: (words) => `No task with “${words}”.`,
+  seeAll: 'See all the tasks',
+  createThis: (name) => `Create “${name}”`,
   stopAll: 'Stop all',
-  noTasks: 'You have no open task in Cattr. Create one in the panel, or ask to be added to one.',
-  notFound: 'No task found.',
+  today: 'today',
   running: (count) => (count ? plural(count, '1 task running', '# tasks running') : 'Nothing running'),
-  today: 'Time of today',
-  oneAtATime: 'This server runs one task at a time',
   offline: 'No answer from Cattr',
   clicks: (count) => plural(count, '1 click waiting', '# clicks waiting'),
+
+  taskName: 'Name',
+  project: 'Project',
+  description: 'Description (optional)',
+  createAndStart: 'Create and start',
+  createOnly: 'Only create',
+  chooseProject: 'Choose a project',
+  loadingProjects: 'Loading the projects…',
+  noProjects:
+    'You are not in any project yet. Create one in the Cattr panel, or ask to be added to one, and come back.',
+  mayNotCreate: 'You are not allowed to create tasks in this project. Talk to whoever manages it.',
+  notCreated: 'No answer from Cattr, and the task was not created. Check your connection and try again.',
 
   refusedStart: (task, reason) => `Cattr refused to start ${task}. ${reason}`,
   refusedStop: (task, reason) => `Cattr refused to stop ${task}, which is still running. ${reason}`,
   timeZone: 'The server is answering with times of another time zone. Restart Cattr and try again.',
   overlap: (task, from, to) =>
     `The time of ${task} from ${from} to ${to} was not recorded: this server runs one task at a time, and another one has a record there.`,
+  stoppedAll: (count) => plural(count, '1 task stopped.', '# tasks stopped.'),
+  startAgain: 'Start again',
+  oneAtATime: 'This server runs one task at a time: starting one stops the other.',
+  runSeveral: 'How to run several',
   soundLocked: 'Click anywhere to let the beeps sound.',
-  computerOffer: 'If the browser tells when you are using the computer, it only beeps after you leave.',
+  noSound:
+    'This browser found nowhere to play the beeps. Without them no task stops by itself: the app asks you when you come back.',
+  presenceIntro: (minutes) =>
+    `After ${plural(minutes, '1 minute', '# minutes')} without a sign of you, the app beeps and then stops the tasks. Moving the mouse over this window is a sign.`,
+  computerOffer:
+    'Do you work in other programs? Let the browser notice it, and the app only beeps after you leave.',
   computerAllow: 'Allow',
   notNow: 'Not now',
+  change: 'Change',
+  gotIt: 'Got it',
   dismiss: 'Dismiss',
 
+  appearance: 'Appearance',
+  theme: 'Theme',
+  themeAuto: 'Auto',
+  themeLight: 'Light',
+  themeDark: 'Dark',
+  language: 'Language',
+  languageAuto: 'Same as the browser',
+  presence: 'Are you there?',
   presenceOn: 'Check that I am here',
-  presenceHelp:
-    'Without a sign, four beeps play during two minutes, each one louder. Then the tasks started in this browser stop. Moving the mouse over this window is a sign.',
   presenceMinutes: 'Minutes without a sign before the first beep',
+  presenceHelp:
+    'Four beeps play during two minutes, each one louder, and then the tasks started in this browser stop. Moving the mouse over this window is a sign.',
   testBeeps: 'Hear the beeps',
   computerGranted: 'Using any program of the computer is also a sign.',
   computerPrompt: 'With your permission, using any program of the computer is also a sign.',
@@ -62,16 +106,19 @@ const en = {
     'You blocked the detection of computer use. To change it, use the site permissions of the browser.',
   computerMissing:
     'This browser does not tell when you are using other programs. Chrome and Edge do, over https.',
-  account: (name, server) => `${name} at ${server}`,
+  account: 'Account',
   overlapYes: 'This server accepts tasks at the same time.',
-  overlapNo: 'This server accepts one task at a time: starting one stops the other.',
-  overlapUnknown:
-    'Whether this server accepts tasks at the same time is checked when you start the second one.',
+  overlapUnknown: 'Whether this server accepts tasks at the same time is checked when you start one.',
+  stillRunning: (count) =>
+    plural(
+      count,
+      'Signing out does not stop the running task.',
+      'Signing out does not stop the # running tasks.',
+    ),
   signOut: 'Sign out',
-  close: 'Close',
 
   areYouThere: 'Are you there?',
-  countdown: (time) => `Without a sign, the tasks stop in ${time}. Move the mouse over this window.`,
+  countdown: 'Without a sign, the tasks stop. Move the mouse over this window.',
   here: 'I am here',
   away: 'Were you working?',
   question: (time) =>
@@ -84,12 +131,15 @@ const en = {
 };
 
 const pt = {
+  tagline: 'Entre com o endereço, o e-mail e a senha do seu painel do Cattr.',
   signIn: 'Entrar',
   signingIn: 'Entrando…',
-  signInHelp: 'Use o endereço, o e-mail e a senha do seu painel do Cattr.',
   server: 'Endereço do servidor',
   email: 'E-mail',
   password: 'Senha',
+  showPassword: 'Mostrar a senha',
+  privacy: 'Seu navegador fala direto com o seu Cattr, e a senha não fica guardada.',
+  sourceCode: 'Código-fonte',
   badAddress: 'Esse endereço não é válido.',
   noServer: 'Esse endereço não respondeu. Confira o endereço e a sua conexão.',
   notCattr: 'Esse endereço responde, mas não é um servidor Cattr.',
@@ -107,37 +157,77 @@ const pt = {
     ),
 
   search: 'Buscar…',
-  refresh: 'Atualizar',
+  newTask: 'Nova tarefa',
   window: 'Abrir numa janela pequena',
   settings: 'Configurações',
+  refresh: 'Atualizar',
+  close: 'Fechar',
+  which: 'Quais tarefas mostrar',
+  tabAll: 'Todas',
+  tabToday: 'Hoje',
+  tabRunning: 'Rodando',
   star: (task) => `Manter ${task} no topo`,
   start: (task) => `Iniciar ${task}`,
   stop: (task) => `Parar ${task}`,
+  since: (time) => `desde ${time}`,
+  spent: (hours, minutes) => `${hours} h ${minutes} min hoje`,
+  noTasks: 'Você não tem tarefa aberta no Cattr.',
+  nothingToday: 'Ainda não há tempo hoje.',
+  notFound: (words) => `Nenhuma tarefa com “${words}”.`,
+  seeAll: 'Ver todas as tarefas',
+  createThis: (name) => `Criar “${name}”`,
   stopAll: 'Parar todas',
-  noTasks: 'Você não tem tarefa aberta no Cattr. Crie uma no painel ou peça para entrar em uma.',
-  notFound: 'Nenhuma tarefa encontrada.',
+  today: 'hoje',
   running: (count) => (count ? plural(count, '1 tarefa rodando', '# tarefas rodando') : 'Nada rodando'),
-  today: 'Tempo de hoje',
-  oneAtATime: 'Este servidor roda uma tarefa por vez',
   offline: 'Sem resposta do Cattr',
   clicks: (count) => plural(count, '1 clique esperando', '# cliques esperando'),
+
+  taskName: 'Nome',
+  project: 'Projeto',
+  description: 'Descrição (opcional)',
+  createAndStart: 'Criar e iniciar',
+  createOnly: 'Só criar',
+  chooseProject: 'Escolha um projeto',
+  loadingProjects: 'Carregando os projetos…',
+  noProjects:
+    'Você ainda não participa de nenhum projeto. Crie um no painel do Cattr, ou peça para entrar em um, e volte aqui.',
+  mayNotCreate: 'Você não tem permissão para criar tarefas neste projeto. Fale com quem o administra.',
+  notCreated: 'O Cattr não respondeu, e a tarefa não foi criada. Confira a sua conexão e tente de novo.',
 
   refusedStart: (task, reason) => `O Cattr recusou iniciar ${task}. ${reason}`,
   refusedStop: (task, reason) => `O Cattr recusou parar ${task}, que continua rodando. ${reason}`,
   timeZone: 'O servidor está respondendo com horários de outro fuso. Reinicie o Cattr e tente de novo.',
   overlap: (task, from, to) =>
     `O tempo de ${task} entre ${from} e ${to} não foi gravado: este servidor roda uma tarefa por vez, e outra já tem registro nesse horário.`,
+  stoppedAll: (count) => plural(count, '1 tarefa parada.', '# tarefas paradas.'),
+  startAgain: 'Iniciar de novo',
+  oneAtATime: 'Este servidor roda uma tarefa por vez: iniciar uma para a outra.',
+  runSeveral: 'Como rodar várias',
   soundLocked: 'Clique em qualquer lugar para liberar o som dos bips.',
+  noSound:
+    'Este navegador não encontrou onde tocar os bips. Sem eles, nenhuma tarefa para sozinha: o app pergunta quando você voltar.',
+  presenceIntro: (minutes) =>
+    `Depois de ${plural(minutes, '1 minuto', '# minutos')} sem um sinal seu, o app apita e então para as tarefas. Passar o mouse sobre esta janela é um sinal.`,
   computerOffer:
-    'Se o navegador avisar quando você está usando o computador, o bip só toca depois que você sair.',
+    'Trabalha em outros programas? Deixe o navegador perceber, e o app só apita depois que você sair.',
   computerAllow: 'Permitir',
   notNow: 'Agora não',
+  change: 'Mudar',
+  gotIt: 'Entendi',
   dismiss: 'Dispensar',
 
+  appearance: 'Aparência',
+  theme: 'Tema',
+  themeAuto: 'Auto',
+  themeLight: 'Claro',
+  themeDark: 'Escuro',
+  language: 'Idioma',
+  languageAuto: 'O mesmo do navegador',
+  presence: 'Você está aí?',
   presenceOn: 'Conferir se eu estou aqui',
-  presenceHelp:
-    'Sem um sinal seu, quatro bips tocam durante dois minutos, cada um mais forte. Depois, param as tarefas iniciadas neste navegador. Passar o mouse sobre esta janela já é um sinal.',
   presenceMinutes: 'Minutos sem sinal até o primeiro bip',
+  presenceHelp:
+    'Quatro bips tocam durante dois minutos, cada um mais forte, e então param as tarefas iniciadas neste navegador. Passar o mouse sobre esta janela é um sinal.',
   testBeeps: 'Ouvir os bips',
   computerGranted: 'Usar qualquer programa do computador também é um sinal.',
   computerPrompt: 'Com a sua permissão, usar qualquer programa do computador também é um sinal.',
@@ -145,16 +235,20 @@ const pt = {
     'Você bloqueou a detecção de uso do computador. Para mudar, use as permissões do site no navegador.',
   computerMissing:
     'Este navegador não avisa quando você usa outros programas. O Chrome e o Edge avisam, com https.',
-  account: (name, server) => `${name} em ${server}`,
+  account: 'Conta',
   overlapYes: 'Este servidor aceita tarefas simultâneas.',
-  overlapNo: 'Este servidor aceita uma tarefa por vez: iniciar uma para a outra.',
   overlapUnknown:
-    'Se este servidor aceita tarefas simultâneas, a conferência é feita quando você iniciar a segunda.',
+    'Se este servidor aceita tarefas simultâneas, a conferência é feita quando você iniciar uma.',
+  stillRunning: (count) =>
+    plural(
+      count,
+      'Sair não para a tarefa que está rodando.',
+      'Sair não para as # tarefas que estão rodando.',
+    ),
   signOut: 'Sair',
-  close: 'Fechar',
 
   areYouThere: 'Você está aí?',
-  countdown: (time) => `Sem um sinal, as tarefas param em ${time}. Passe o mouse sobre esta janela.`,
+  countdown: 'Sem um sinal, as tarefas param. Passe o mouse sobre esta janela.',
   here: 'Estou aqui',
   away: 'Você estava trabalhando?',
   question: (time) =>
@@ -168,7 +262,7 @@ const pt = {
 
 export const languages = { en, pt };
 
-/** The first language of the browser that has a translation. */
+/** The first language of the list that has a translation. */
 export function pick(preferred) {
   return preferred.map((tag) => tag.slice(0, 2).toLowerCase()).find((code) => code in languages) ?? 'en';
 }

@@ -30,12 +30,19 @@ export class Beeper {
   unlocked = false;
 
   #context;
+  #asked;
   #tones = [];
   #start;
   #turn = 0;
 
+  /** The person has clicked and it still does not sound: this computer has nowhere to play it. */
+  get mute() {
+    return !this.unlocked && Date.now() - this.#asked > 3 * SECOND;
+  }
+
   async unlock() {
     if (this.unlocked) return;
+    if (navigator.userActivation?.hasBeenActive) this.#asked ??= Date.now();
     this.#context ??= new AudioContext();
     await this.#context.resume();
     this.unlocked = true;

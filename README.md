@@ -2,7 +2,10 @@
 
 A web timer for [Cattr](https://cattr.app) that runs several tasks at the same time. It opens in the browser of the computer and of the phone, talks directly to any Cattr server and keeps nothing of its own.
 
-<img src="./docs/screenshot.png" width="440" alt="A list of tasks with three of them running in green, and a button that stops them all">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshot-dark.png">
+  <img src="./docs/screenshot.png" width="440" alt="A list of tasks with two of them running in green, and a button that stops them all">
+</picture>
 
 ## Quick start
 
@@ -17,10 +20,15 @@ npm start
 Open [http://localhost:3000](http://localhost:3000) and sign in with the address, the e-mail and the password of your Cattr panel.
 
 - Click on the time of a task to start it, and again to stop it. The others go on.
-- The button at the bottom stops them all. It never starts one.
+- The button at the bottom stops them all, and for 20 seconds one click starts them again.
+- The tabs show all the tasks, the ones with time today or only what is running. The search looks in all of them.
+- The plus button creates a task in one of your projects.
 - The star keeps a task at the top of the list.
 - The button with the arrow opens the app in a small window. Chrome and Edge can also install it.
+- The settings have a light and a dark theme, and English and Portuguese.
 - What you do in one device shows up in the others within 10 seconds.
+
+With the keyboard, type to search, go through the tasks with the arrows and press Enter to start or stop one.
 
 | Variable    | What it sets                                                   |
 | ----------- | -------------------------------------------------------------- |
@@ -48,6 +56,12 @@ To run several, whoever manages the server has to change one validation rule. In
 3. Review the change at every update of Cattr.
 
 **From then on, never run `php artisan cattr:intervals:dedupe`.** It deletes the records of a person that have the same start and the same end, even if they belong to different tasks.
+
+## Creating tasks
+
+The app creates tasks in the projects that already exist in Cattr. They are open and belong to you, and Cattr decides in which projects you may do it. If you already have an open task with the same name in the project, the app uses that one.
+
+To create a project, or to change, close or share a task, use the Cattr panel.
 
 ## How it works
 
@@ -86,7 +100,7 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 5. A task started in the official desktop app does not show as running here. Its time shows up after that app sends it.
 6. A page with https cannot talk to a Cattr without it. A page from `localhost` can.
 7. After changing the time zone of the company in the panel, restart Cattr. Until then it answers with the wrong times, and the app does not start tasks.
-8. Creating tasks and correcting records stay in the Cattr panel.
+8. To correct a record, use the Cattr panel.
 
 ## Serving other people
 
@@ -103,7 +117,7 @@ npm run test:browser
 
 `verify` checks the format and runs the tests against a small Cattr that lives in memory. `test:browser` runs the whole app in Chromium, Firefox and, outside Windows, WebKit. The code of the browser is in `public/`, without dependencies or build step, and `src/` delivers it.
 
-To check that the small Cattr behaves like a real one, run the contract tests against a server made for tests. They create records and remove them at the end.
+To check that the small Cattr behaves like a real one, run the contract tests against a server made for tests. They remove the records that they create, and one task stays.
 
 ```sh
 CATTR_TEST_SERVER=http://localhost:8080 CATTR_TEST_EMAIL=ana@example.org CATTR_TEST_PASSWORD=secret node --test test/contract.test.js
