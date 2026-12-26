@@ -77,7 +77,7 @@ On a computer, the app checks that you did not leave the tasks running. After 10
 - Moving the mouse over the window, clicking, scrolling or typing in it is a sign, and cancels the beeps.
 - In Chrome and Edge, with your permission, using any other program is a sign too. The browser only offers this on `localhost` and on pages with https.
 - Each browser only looks after the tasks that were started in it.
-- If the beeps could not play, because the computer was asleep or the app was closed, nothing stops by itself. When you return, the app asks whether to stop at that time or to keep counting.
+- If the beeps could not play, because the computer was asleep or the app was closed, nothing stops by itself. When you return, the app asks whether to stop at that time or to keep counting. If you leave again without an answer, it only asks about the last time.
 
 The settings change the minutes, play the beeps and turn the check off. Then the tasks only stop when you stop them. Phones do not have the check, because they suspend the page when the screen goes off.
 
@@ -104,11 +104,12 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 7. If your Cattr is in a local network or behind a VPN and the page is not, the browser may ask for your permission to reach it.
 8. Each click is worth the time of the device where you gave it. Keep their clocks right.
 9. After changing the time zone of the company in the panel, restart Cattr. Until then it answers with the wrong times, and the app does not start tasks.
-10. To correct a record, use the Cattr panel.
+10. The page needs its server to open. Once open, it goes on without it.
+11. To correct a record, use the Cattr panel.
 
 ## Serving other people
 
-The app listens on every network interface, and the same address serves any number of people, each one with their own Cattr. Put a proxy with https in front of it: without https, browsers do not install the app nor tell when other programs are in use. Each person's browser has to reach Cattr by itself.
+The app listens on every network interface, and the same address serves any number of people, each one with their own Cattr. Put a proxy with https in front of it: without https, browsers do not install the app nor tell when other programs are in use. Each person's browser has to reach Cattr by itself. Give the app an address of its own: any other page of the same address can read what it keeps in the browser.
 
 ## Development
 
