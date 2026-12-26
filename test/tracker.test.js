@@ -750,3 +750,123 @@ test('a user who was deactivated leaves, and the clicks stay', async (t) => {
   await browser.tracker.start(1);
   assert.deepEqual([browser.events, browser.tracker.waiting, browser.notices], [['denied'], 1, []]);
 });
+
+/** Plays clicks as `[seconds since the last one, task]`, each one after the delivery of the one before. */
+async function play(browser, clock, clicks) {
+  for (const [gap, task] of clicks) {
+    clock.pass(gap);
+    if (browser.running.includes(task)) await browser.tracker.stop([task]);
+    else await browser.tracker.start(task);
+  }
+}
+
+for (const [what, clicks, left] of [
+  [
+    'right after a stop',
+    [
+      [0, 1],
+      [60, 1],
+      [2, 2],
+      [1, 3],
+    ],
+    [3],
+  ],
+  [
+    'in the same second',
+    [
+      [0, 1],
+      [0, 3],
+      [1, 2],
+    ],
+    [2],
+  ],
+  [
+    'back and forth',
+    [
+      [0, 3],
+      [1, 1],
+      [0, 3],
+      [0, 1],
+    ],
+    [1],
+  ],
+]) {
+  test(`on a server that runs one task at a time, the last click wins (${what})`, async (t) => {
+    const { cattr, clock, browser } = await setup(t, { simultaneous: false });
+    await play(browser, clock, clicks);
+    assert.deepEqual(browser.running, left);
+    clock.pass(60);
+    await browser.tracker.stop(browser.running);
+    assert.deepEqual(browser.running, []);
+    const [longest] = cattr.history(clock.zero).toSorted((a, b) => b[2] - b[1] - (a[2] - a[1]));
+    assert.ok(longest[2] - longest[1] >= 55, JSON.stringify(longest));
+    assert.deepEqual(browser.notices, []);
+  });
+}
+
+for (const [what, last, expected] of [
+  ['a stop', (tracker) => tracker.stop([1]), [[1, 0, 600]]],
+  [
+    'another start',
+    (tracker) => tracker.start(2),
+    [
+      [1, 0, 597],
+      [2, 600, 1797],
+    ],
+  ],
+]) {
+  test(`what ended without connection by ${what} ends there, even if another device started later`, async (t) => {
+    const { cattr, clock, browser } = await setup(t, { simultaneous: false });
+    const phone = await device(cattr, clock);
+    await play(phone, clock, [
+      [-100, 5],
+      [10, 5],
+    ]);
+    await browser.tracker.load();
+    clock.time = clock.zero;
+    cattr.trouble = () => 'drop';
+    await browser.tracker.start(1);
+    clock.pass(600);
+    await last(browser.tracker);
+    cattr.trouble = () => undefined;
+    clock.pass(1200);
+    await phone.tracker.start(3);
+    clock.pass(60);
+    await browser.tracker.sync();
+    assert.deepEqual(browser.running, [3]);
+    await browser.tracker.stop([3]);
+    const history = cattr.history(clock.zero).filter(([, from]) => from >= 0);
+    assert.deepEqual(
+      history.toSorted((a, b) => a[1] - b[1]),
+      [...expected, [3, 1800, 1860]],
+    );
+    assert.deepEqual([browser.notices, phone.notices], [[], []]);
+  });
+}
+
+test('the time that another task has is told once, and a second or two is not worth telling', async (t) => {
+  const { cattr, clock, browser } = await setup(t, { simultaneous: false });
+  await browser.tracker.start(1);
+  const at = (seconds) => clock.zero + seconds * SECOND;
+  cattr.records.push({ id: 98, task_id: 3, user_id: 2, from: at(30), to: at(31) });
+  cattr.records.push({ id: 99, task_id: 3, user_id: 2, from: at(60), to: at(120) });
+  clock.pass(300);
+  let failures = 3;
+  cattr.trouble = (path) => (path === 'time-intervals/remove' && failures-- > 0 ? 500 : undefined);
+  await browser.tracker.stop([1]);
+  assert.deepEqual(browser.running, []);
+  assert.deepEqual(browser.notices, [{ type: 'overlap', taskId: 1, from: at(60), to: at(120) }]);
+});
+
+test('a server that began to answer with another time zone does not make the time disappear', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  await browser.tracker.start(1);
+  clock.pass(600);
+  cattr.shift = 3 * 3600 * SECOND;
+  await browser.tracker.stop([1]);
+  assert.deepEqual([browser.running, browser.notices[0].code], [[1], 'time-zone']);
+  cattr.shift = 0;
+  await browser.tracker.stop([1]);
+  assert.deepEqual([browser.running, browser.notices], [[], []]);
+  assert.deepEqual(cattr.history(clock.zero), [[1, 0, 600]]);
+});

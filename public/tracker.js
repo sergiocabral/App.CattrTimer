@@ -1,19 +1,28 @@
+import { CattrError } from './cattr.js';
 import { MINUTE, SECOND, splitByDay, startOfDay, subtract, toSecond } from './time.js';
 
 /** Between the end of a record and a start whose mark fits after it. */
 const GAP = 3 * SECOND;
 /** A start may move a little after its click to find room for the mark. A stop clicked meanwhile counts for it. */
 const TOLERANCE = 5 * GAP;
-const DAY = 86_400 * SECOND;
 
 /** A stop that waited for the connection does not end what another device started after it. */
 const covers = ({ at, since = 0 }, { startedAt }) => startedAt <= Math.max(at, since) + TOLERANCE;
+
+/** When the next clicks end the run of a start, if the server accepts one task at a time. */
+function endOf({ taskId }, next) {
+  for (const { type, taskId: other, at } of next) {
+    if (type === 'stop' && other === taskId) return at;
+    if (type === 'start' && other !== taskId) return at - GAP;
+  }
+  return Infinity;
+}
 
 /**
  * Which tasks are running and for how long. The marks in Cattr are what all the devices share. A click counts on
  * the screen right away and waits in the outbox, with the time when it was given, until Cattr has it and a reading
  * shows it. The store has all that is known, so that the windows of a browser always show the same and the app opens
- * without connection.
+ * without waiting for Cattr.
  */
 export class Tracker extends EventTarget {
   online = true;
@@ -221,6 +230,7 @@ export class Tracker extends EventTarget {
     const day = startOfDay(at);
     // What was delivered until now is in this reading. What another window delivers meanwhile waits for the next one.
     const delivered = this.#store.list('outbox').filter(([, { sent }]) => sent);
+    const own = this.#store.list('own');
     const [marks, totals] = await Promise.all([
       this.#cattr.marks(),
       this.#cattr.totals(day, startOfDay(day, 1) - SECOND),
@@ -234,10 +244,7 @@ export class Tracker extends EventTarget {
 
     // Only now, with their result known in every window, the clicks can go.
     for (const [key] of delivered) this.#store.set(key);
-    for (const [key, since] of this.#store.list('own')) {
-      const known = marks.some(({ id }) => key === `own.${id}`);
-      if (!known && this.#now() - since > DAY) this.#store.set(key);
-    }
+    for (const [key] of own) if (!marks.some(({ id }) => key === `own.${id}`)) this.#store.set(key);
     await this.#nameOthers(seconds.map(([taskId]) => taskId));
     if (failure) throw failure;
   }
@@ -264,15 +271,17 @@ export class Tracker extends EventTarget {
    * and the failure is returned. What happens to each click is stored right away: this window may close at any moment.
    */
   async #send() {
-    const clicks = this.#clicks; // Another window may have sent them while this one waited.
-    let marks = clicks.length ? await this.#cattr.marks() : [];
+    let marks = await this.#cattr.marks();
+    // Another window may have sent them while this one waited. What it wrote takes a moment to show up here.
+    const clicks = this.#clicks;
     const stuck = new Set();
     let failure;
-    for (const [key, click] of clicks) {
+    for (const [index, [key, click]] of clicks.entries()) {
       if (stuck.has(click.taskId)) continue;
       this.#store.set(key, { ...click, tried: true });
+      const next = clicks.slice(index + 1).map(([, other]) => other);
       try {
-        marks = await this.#deliver(click, marks);
+        marks = await this.#deliver({ ...click, until: endOf(click, next) }, marks);
         this.#store.set(key, { ...click, sent: true });
       } catch (error) {
         if (error.kind !== 'failed') throw error;
@@ -302,9 +311,15 @@ export class Tracker extends EventTarget {
       if (error.kind !== 'refused') throw error;
       const { type, taskId } = click;
       const { code, reason } = error;
-      this.#store.add('notices', { type: 'refused', click: type, taskId, code, reason });
+      this.#tell({ type: 'refused', click: type, taskId, code, reason });
       return this.#cattr.marks();
     }
+  }
+
+  /** Another try may end the same way, and once is enough for the person. */
+  #tell(notice) {
+    const same = ([, other]) => JSON.stringify(other) === JSON.stringify(notice);
+    if (!this.#store.list('notices').some(same)) this.#store.add('notices', notice);
   }
 
   /** The person is trying again, and what Cattr said the last time does not matter anymore. */
@@ -314,15 +329,15 @@ export class Tracker extends EventTarget {
     }
   }
 
-  async #start({ taskId, at, tried }, marks) {
+  async #start({ taskId, at, tried, until }, marks) {
     // It may be running already: another device started it, or the answer to a first try got lost.
     const found = marks.find((mark) => mark.taskId === taskId && mark.startedAt <= at + TOLERANCE);
     if (!found && tried && (await this.#hasEnded(taskId, at))) return marks;
     const mark = found ?? (await this.#mark(taskId, at));
-    if (mark.startedAt >= at) this.#own(mark);
+    if (mark.startedAt >= at) this.#store.set(`own.${mark.id}`, { at });
     const together = marks.some((other) => other.taskId !== taskId);
     if (together || this.simultaneous === undefined) await this.#askAboutOverlap(mark);
-    if (this.simultaneous === false && (together || !found)) return this.#leaveOne();
+    if (this.simultaneous === false && (together || !found)) return this.#leaveOne(mark, until);
     return found ? marks : [...marks, mark];
   }
 
@@ -343,8 +358,9 @@ export class Tracker extends EventTarget {
     }
   }
 
-  #own(mark) {
-    this.#store.set(`own.${mark.id}`, this.#now());
+  /** When the person clicked, if it was in this browser. */
+  #clickOf({ id }) {
+    return this.#store.get(`own.${id}`)?.at;
   }
 
   /** The answer is good for a while: it only changes if someone changes the server. */
@@ -356,27 +372,41 @@ export class Tracker extends EventTarget {
     this.#asked = this.#now();
   }
 
-  /** On a server that accepts one task at a time, the last one to start goes on and the others end there. */
-  async #leaveOne() {
-    let marks = await this.#cattr.marks(); // With what another device may have started at the same moment.
-    const last = marks.reduce((a, b) => (b.startedAt > a.startedAt ? b : a));
-    for (const { taskId } of marks) {
-      if (taskId !== last.taskId) marks = await this.#stop({ taskId, at: last.startedAt - GAP }, marks);
+  /**
+   * On a server that accepts one task at a time, the last one to start goes on, and each of the others ends where the
+   * next one begins. The clicks give the order, because a mark may have moved to find room. `mine` is the mark of the
+   * click that is being delivered, which the next clicks of this browser may end sooner, at `until`.
+   */
+  async #leaveOne(mine, until) {
+    const marks = await this.#cattr.marks(); // With what another device may have started at the same moment.
+    const order = (mark) => this.#clickOf(mark) ?? mark.startedAt;
+    marks.sort((a, b) => order(a) - order(b) || (a.id === mine.id) - (b.id === mine.id));
+    const ended = marks.filter(({ taskId }) => taskId !== marks.at(-1).taskId);
+    for (const mark of ended) {
+      const next = marks.slice(marks.indexOf(mark) + 1).filter(({ taskId }) => taskId !== mark.taskId);
+      const end = Math.min(...next.map(({ startedAt }) => startedAt - GAP));
+      await this.#end(mark, mark.id === mine.id ? Math.min(end, until) : end);
     }
-    return marks;
+    return marks.filter((mark) => !ended.includes(mark));
   }
 
   async #stop(click, marks) {
-    const ended = marks
-      .filter((mark) => mark.taskId === click.taskId && covers(click, mark))
-      .sort((a, b) => a.startedAt - b.startedAt);
+    const runs = marks.filter(({ taskId }) => taskId === click.taskId);
+    // After a change of time zone in the panel, Cattr answers with the wrong times until its next restart.
+    const moved = runs.some((mark) => Math.abs(mark.startedAt - this.#clickOf(mark)) > TOLERANCE);
+    if (moved) throw new CattrError('refused', { code: 'time-zone' });
+    const ended = runs.filter((mark) => covers(click, mark)).sort((a, b) => a.startedAt - b.startedAt);
     if (!ended.length) return marks;
     const [first, ...repeated] = ended;
     for (const mark of repeated) await this.#cattr.remove(mark.id);
-    const pieces = click.drop ? [] : splitByDay(first.startedAt, click.at);
-    for (const piece of pieces) await this.#record(click.taskId, piece);
-    await this.#cattr.remove(first.id);
+    await this.#end(first, click.drop ? first.startedAt : click.at);
     return marks.filter((mark) => !ended.includes(mark));
+  }
+
+  /** Changes a mark for the records of its time, which is none if the end is not after the start. */
+  async #end({ id, taskId, startedAt }, at) {
+    for (const piece of splitByDay(startedAt, at)) await this.#record(taskId, piece);
+    await this.#cattr.remove(id);
   }
 
   async #record(taskId, piece) {
@@ -404,7 +434,8 @@ export class Tracker extends EventTarget {
         for (const rest of subtract(free, others)) await this.#cattr.record(taskId, rest.from, rest.to);
         for (const { from, to } of others) {
           const lost = { from: Math.max(from, free.from), to: Math.min(to, free.to) };
-          if (lost.from < lost.to) this.#store.add('notices', { type: 'overlap', taskId, ...lost });
+          // Changing from one task to the other takes this long on such a server.
+          if (lost.to - lost.from > GAP) this.#tell({ type: 'overlap', taskId, ...lost });
         }
       }
     }
