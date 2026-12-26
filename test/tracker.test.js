@@ -784,6 +784,18 @@ test('an old reading does not tell whether the server accepts tasks at the same 
   assert.deepEqual([again.tracker.simultaneous, again.tracker.online], [false, false]);
 });
 
+test('a reload finds out that the server accepts tasks at the same time from now on', async (t) => {
+  const { cattr, clock, browser } = await setup(t, { simultaneous: false });
+  await browser.tracker.start(1);
+  assert.equal(browser.tracker.simultaneous, false);
+  cattr.simultaneous = true;
+  clock.pass(60);
+  await browser.tracker.load();
+  assert.equal(browser.tracker.simultaneous, true);
+  await browser.tracker.start(2);
+  assert.deepEqual(browser.running, [1, 2]);
+});
+
 test('a list that did not come is told, even if the rest did', async (t) => {
   const { cattr, browser } = await setup(t);
   cattr.trouble = (path) => (path === 'tasks/list' ? 500 : undefined);

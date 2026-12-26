@@ -378,9 +378,9 @@ export class Tracker extends EventTarget {
     return this.#store.get(`own.${id}`)?.at;
   }
 
-  /** The answer is good for a while: it only changes if someone changes the server. */
+  /** For a click the last answer is good for a while: it only changes if someone changes the server. */
   async #askAboutOverlap(mark) {
-    if (this.#now() - this.#asked < 10 * MINUTE) return;
+    if (mark && this.#now() - this.#asked < 10 * MINUTE) return;
     const taken = mark ?? this.#reading.marks[0] ?? (await this.#cattr.lastRecord());
     if (!taken) return;
     this.#store.set('simultaneous', await this.#cattr.acceptsOverlap(taken));
