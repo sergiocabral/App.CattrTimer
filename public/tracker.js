@@ -74,7 +74,7 @@ export class Tracker extends EventTarget {
   }
 
   start(taskId, at = this.#now()) {
-    this.#forgetRefusals(taskId);
+    this.#forgetNotices(taskId);
     this.#store.add('outbox', { type: 'start', taskId, at: toSecond(at) });
     this.#changed();
     return this.sync();
@@ -84,7 +84,7 @@ export class Tracker extends EventTarget {
   stop(taskIds, at = this.#now(), { drop } = {}) {
     const { running } = this.state();
     for (const taskId of taskIds) {
-      this.#forgetRefusals(taskId);
+      this.#forgetNotices(taskId);
       // The clock of the device that started the task may be ahead of this one.
       const since = running.get(taskId)?.startedAt;
       if (since) this.#store.add('outbox', { type: 'stop', taskId, at: toSecond(at), since, drop });
@@ -233,6 +233,7 @@ export class Tracker extends EventTarget {
     ]);
     // The second of each mark is not work.
     for (const { taskId, from } of found) if (from >= day) totals.set(taskId, totals.get(taskId) - 1);
+    await this.#tellDeleted(found);
     // A reading that began later, in another window, knows of clicks that this one may have missed.
     const later = this.#reading.at > at && this.#reading.at <= this.#now();
     const seconds = [...totals].filter(([, time]) => time > 0);
@@ -262,6 +263,27 @@ export class Tracker extends EventTarget {
       records.some((record) => record.taskId === taskId && record.from === startedAt);
     for (const { id } of marks.filter(isOver)) await this.#cattr.remove(id).catch(() => {});
     return marks.filter((mark) => !isOver(mark));
+  }
+
+  /**
+   * A run that was there in the last reading and left nothing behind: someone deleted its mark in the panel, where it
+   * looks like a mistake. The time would go without a word.
+   */
+  async #tellDeleted(found) {
+    const { at, marks } = this.#reading;
+    const isIn = (list, taskId) => list.some((one) => one.taskId === taskId);
+    for (const [key, { type, taskId }] of this.#store.list('notices')) {
+      if (type === 'deleted' && isIn(found, taskId)) this.#store.set(key); // It is running again.
+    }
+    const now = this.#now();
+    if (!(now - at < 5 * MINUTE)) return;
+    const clicks = this.#store.list('outbox').map(([, click]) => click);
+    for (const { taskId, startedAt } of marks) {
+      // A click by mistake, stopped at once, leaves nothing either.
+      if (at - startedAt < MINUTE || isIn(found, taskId) || isIn(clicks, taskId)) continue;
+      const recorded = isIn(await this.#cattr.records(startedAt, now), taskId);
+      if (!recorded) this.#tell({ type: 'deleted', taskId, at: startedAt });
+    }
   }
 
   /** Finds out what the tasks with time today that are not in the list are called. */
@@ -337,10 +359,10 @@ export class Tracker extends EventTarget {
     if (!this.#store.list('notices').some(same)) this.#store.add('notices', notice);
   }
 
-  /** The person is trying again, and what Cattr said the last time does not matter anymore. */
-  #forgetRefusals(taskId) {
+  /** The person is trying again, and what happened the last time does not matter anymore. */
+  #forgetNotices(taskId) {
     for (const [key, notice] of this.#store.list('notices')) {
-      if (notice.type === 'refused' && notice.taskId === taskId) this.#store.set(key);
+      if (notice.type !== 'overlap' && notice.taskId === taskId) this.#store.set(key);
     }
   }
 

@@ -95,7 +95,7 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 
 ## Limits
 
-1. While a task runs, the Cattr panel only shows the second of the mark. Whoever deletes the mark there cancels the run.
+1. While a task runs, the Cattr panel only shows the second of the mark. Whoever deletes the mark there cancels the run. If the app is open, it tells you and offers to count since the start again.
 2. Closing the app or signing out does not stop the tasks.
 3. Browsers may suspend a page that stays hidden for long, and then the beeps do not play. Prefer the small window or the installed app.
 4. Browsers only let a page make sounds after a click in it. Starting a task is enough.

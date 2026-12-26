@@ -111,17 +111,21 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     return `“${name}”${project ? ` (${project})` : ''}`;
   }
 
-  function explain({ type, click, taskId, from, to, code, reason }) {
+  function explain({ type, click, taskId, at, from, to, code, reason }) {
     if (type === 'overlap') return text.overlap(nameOf(taskId), when(from), when(to));
+    if (type === 'deleted') return text.deleted(nameOf(taskId), when(at, 'short'));
     const why = { 'time-zone': text.timeZone, 'authorization.forbidden': text.forbidden }[code] ?? reason;
     return (click === 'start' ? text.refusedStart : text.refusedStop)(nameOf(taskId), why);
   }
 
   function notices({ running }) {
     const problems = store.list('notices').map(([key, notice]) => {
-      const { click, taskId } = notice;
+      const { type, click, taskId, at } = notice;
       const actions = [[text.dismiss, () => store.set(key)]];
       if (click === 'stop' && running.has(taskId)) actions.push([text.drop, () => tracker.drop(taskId)]);
+      if (type === 'deleted') {
+        actions.unshift([text.countSince(when(at, 'short')), () => tracker.start(taskId, at)]);
+      }
       return { key, message: explain(notice), actions, problem: true };
     });
     if (stopped && !running.size && Date.now() < stopped.until) {

@@ -529,6 +529,58 @@ test('a server with the wrong time zone starts nothing', async (t) => {
   assert.equal(browser.notices[0].code, 'time-zone');
 });
 
+test('a run whose mark is deleted in the panel is told, and can come back', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const phone = await device(cattr, clock);
+  const both = () => Promise.all([browser.tracker.sync(), phone.tracker.sync()]);
+  await browser.tracker.start(1);
+  clock.pass(3600);
+  await both();
+  cattr.records[0].removed = true;
+  clock.pass(10);
+  await both();
+  const notices = [{ type: 'deleted', taskId: 1, at: clock.zero }];
+  assert.deepEqual([browser.running, browser.notices, phone.notices], [[], notices, notices]);
+  await browser.tracker.start(1, clock.zero);
+  clock.pass(10);
+  await both();
+  assert.deepEqual([browser.notices, phone.notices], [[], []]);
+  assert.deepEqual([phone.running, phone.seconds(1)], [[1], 3620]);
+});
+
+for (const simultaneous of [true, false]) {
+  const kind = simultaneous ? 'several' : 'one';
+  test(`a run that ended in any other way is not taken for a deleted one (${kind} at a time)`, async (t) => {
+    const { cattr, clock, browser } = await setup(t, { simultaneous });
+    const phone = await device(cattr, clock);
+    const wait = async (seconds) => {
+      clock.pass(seconds);
+      await Promise.all([browser.tracker.sync(), phone.tracker.sync()]);
+    };
+    await browser.tracker.start(1);
+    await wait(600);
+    await browser.tracker.start(2);
+    await wait(600);
+    await phone.tracker.stop([1, 2]);
+    await wait(10);
+    // A click by mistake, undone at once.
+    await browser.tracker.start(3);
+    await phone.tracker.sync();
+    await browser.tracker.stop([3]);
+    await wait(10);
+    await browser.tracker.start(4);
+    await wait(600);
+    await browser.tracker.drop(4);
+    assert.deepEqual([browser.running, browser.notices, phone.notices], [[], [], []]);
+    // The mark went away with the app closed, and what happened since then is not known.
+    await browser.tracker.start(5);
+    await wait(600);
+    cattr.records.at(-1).removed = true;
+    await wait(3600);
+    assert.deepEqual([browser.running, browser.notices, phone.notices], [[], [], []]);
+  });
+}
+
 test('the marks of the official client are not running tasks', async (t) => {
   const { cattr, clock, browser } = await setup(t);
   const second = { task_id: 1, user_id: 2, from: clock.zero - 2000, to: clock.zero - 1000 };

@@ -538,6 +538,24 @@ export function suite(engine) {
       assert.deepEqual(cattr.history(0), []);
     });
 
+    test('a task whose record was deleted in the panel can go on', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      await time(page, 'Read the server logs').click();
+      await settled(page);
+      await page.clock.fastForward(5 * MINUTE);
+      await page.waitForTimeout(1500);
+      cattr.records[0].removed = true;
+      await page.clock.fastForward(10_000);
+      const notice = page.locator('#notices section').filter({ hasText: 'was deleted' });
+      await notice.getByText('“Read the server logs” (Internal tools) is not running anymore').waitFor();
+      await page.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
+      await notice.getByRole('button', { name: /^Count since 12:00/ }).click();
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
+      await notice.waitFor({ state: 'hidden' });
+      assert.match(await time(page, 'Read the server logs').textContent(), /00:05:\d\d/);
+    });
+
     test('a task that does not exist yet is created in a project and starts', async (t) => {
       const { cattr, signedIn } = await setup(t);
       const { page, context } = await signedIn();

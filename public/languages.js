@@ -84,6 +84,8 @@ const en = {
   timeZone:
     'The server is answering with times of another time zone. Whoever manages it has to restart Cattr.',
   drop: 'Stop without recording',
+  deleted: (task, time) =>
+    `${task} is not running anymore: its record in Cattr was deleted, and the time since ${time} was lost.`,
   overlap: (task, from, to) =>
     `The time of ${task} from ${from} to ${to} was not recorded: this server runs one task at a time, and another one has a record there.`,
   stoppedAll: (count) => plural(count, '1 task stopped.', '# tasks stopped.'),
@@ -231,6 +233,8 @@ const pt = {
   timeZone:
     'O servidor está respondendo com horários de outro fuso. Quem o administra precisa reiniciar o Cattr.',
   drop: 'Parar sem gravar',
+  deleted: (task, time) =>
+    `${task} não está mais rodando: o registro dela no Cattr foi apagado, e o tempo desde ${time} se perdeu.`,
   overlap: (task, from, to) =>
     `O tempo de ${task} entre ${from} e ${to} não foi gravado: este servidor roda uma tarefa por vez, e outra já tem registro nesse horário.`,
   stoppedAll: (count) => plural(count, '1 tarefa parada.', '# tarefas paradas.'),
