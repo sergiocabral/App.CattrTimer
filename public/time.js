@@ -1,6 +1,7 @@
 /** Times are milliseconds, always cut to the second, which is the precision of Cattr. */
 export const SECOND = 1000;
 export const MINUTE = 60 * SECOND;
+export const DAY = 1440 * MINUTE; // When the clocks do not change. For a date, see startOfDay.
 
 export const toSecond = (time) => Math.floor(time / SECOND) * SECOND;
 

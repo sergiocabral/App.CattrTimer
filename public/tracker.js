@@ -1,5 +1,5 @@
 import { CattrError } from './cattr.js';
-import { MINUTE, SECOND, splitByDay, startOfDay, subtract, toSecond } from './time.js';
+import { DAY, MINUTE, SECOND, splitByDay, startOfDay, subtract, toSecond } from './time.js';
 
 /** Between the end of a record and a start whose mark fits after it. */
 const GAP = 3 * SECOND;
@@ -276,17 +276,28 @@ export class Tracker extends EventTarget {
    */
   async #tellDeleted(found) {
     const { at, marks } = this.#reading;
-    const isIn = (list, taskId) => list.some((one) => one.taskId === taskId);
+    const runs = (id) => found.some(({ taskId }) => taskId === id);
     for (const [key, { type, taskId }] of this.#store.list('notices')) {
-      if (type === 'deleted' && isIn(found, taskId)) this.#store.set(key); // It is running again.
+      if (type === 'deleted' && runs(taskId)) this.#store.set(key); // It is running again.
     }
     const now = this.#now();
-    if (!(now - at < 5 * MINUTE)) return;
+    if (!(now - at < DAY)) return;
     const clicks = this.#store.list('outbox').map(([, click]) => click);
-    for (const { taskId, startedAt } of marks) {
-      // A click by mistake, stopped at once, leaves nothing either.
-      if (at - startedAt < MINUTE || isIn(found, taskId) || isIn(clicks, taskId)) continue;
-      const recorded = isIn(await this.#cattr.records(startedAt, now), taskId);
+    // A run that ends at once, after a click by mistake, leaves nothing either. It may end in any device.
+    const isShort = (mark) =>
+      (this.#clickOf(mark) ? now : at) - mark.startedAt < MINUTE ||
+      clicks.some(
+        ({ type, taskId, at: end }) =>
+          (taskId === mark.taskId || (type === 'start' && this.simultaneous === false)) &&
+          Math.abs(end - mark.startedAt) < MINUTE,
+      );
+    const isMeant = ({ taskId: id }) =>
+      clicks.some(({ type, taskId, drop }) => taskId === id && (type === 'start' || drop));
+    const gone = marks.filter((mark) => !runs(mark.taskId) && !isMeant(mark) && !isShort(mark));
+    if (!gone.length) return;
+    const records = await this.#cattr.records(Math.min(...gone.map(({ startedAt }) => startedAt)), now);
+    for (const { taskId, startedAt } of gone) {
+      const recorded = records.some((record) => record.taskId === taskId && record.to >= startedAt);
       if (!recorded) this.#tell({ type: 'deleted', taskId, at: startedAt });
     }
   }

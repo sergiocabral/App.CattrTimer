@@ -548,6 +548,34 @@ test('a run whose mark is deleted in the panel is told, and can come back', asyn
   assert.deepEqual([phone.running, phone.seconds(1)], [[1], 3620]);
 });
 
+test('the time is not lost without a word if the task is stopped before the app sees that its mark is gone', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  await browser.tracker.start(1);
+  clock.pass(3600);
+  await browser.tracker.sync();
+  cattr.records[0].removed = true;
+  await browser.tracker.stop([1]);
+  assert.deepEqual(
+    [browser.running, browser.notices],
+    [[], [{ type: 'deleted', taskId: 1, at: clock.zero }]],
+  );
+  await browser.tracker.start(1, clock.zero);
+  await browser.tracker.stop([1]);
+  assert.deepEqual([cattr.history(clock.zero), browser.notices], [[[1, 0, 3600]], []]);
+});
+
+test('a phone that slept since the start also finds out that the mark is gone', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  await browser.tracker.start(1);
+  cattr.records[0].removed = true;
+  clock.pass(3 * 3600);
+  await browser.tracker.sync();
+  assert.deepEqual(
+    [browser.running, browser.notices],
+    [[], [{ type: 'deleted', taskId: 1, at: clock.zero }]],
+  );
+});
+
 for (const simultaneous of [true, false]) {
   const kind = simultaneous ? 'several' : 'one';
   test(`a run that ended in any other way is not taken for a deleted one (${kind} at a time)`, async (t) => {
@@ -568,16 +596,16 @@ for (const simultaneous of [true, false]) {
     await phone.tracker.sync();
     await browser.tracker.stop([3]);
     await wait(10);
+    // A day later nobody remembers it, and the records may have changed in the panel.
     await browser.tracker.start(4);
     await wait(600);
-    await browser.tracker.drop(4);
+    cattr.records.at(-1).removed = true;
+    await wait(24 * 3600);
     assert.deepEqual([browser.running, browser.notices, phone.notices], [[], [], []]);
-    // The mark went away with the app closed, and what happened since then is not known.
     await browser.tracker.start(5);
     await wait(600);
-    cattr.records.at(-1).removed = true;
-    await wait(3600);
-    assert.deepEqual([browser.running, browser.notices, phone.notices], [[], [], []]);
+    await browser.tracker.drop(5);
+    assert.deepEqual([browser.running, browser.notices], [[], []]);
   });
 }
 

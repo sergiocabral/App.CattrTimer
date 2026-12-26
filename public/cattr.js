@@ -1,4 +1,4 @@
-import { SECOND } from './time.js';
+import { DAY, SECOND } from './time.js';
 
 /** All that the timer asks from a Cattr server. Written for Cattr 4.5. */
 
@@ -9,7 +9,6 @@ const PRIVATE = /^(localhost$|\[::1\]|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0
 /** The names that only exist inside a network. No public address ends like them. */
 const INTERNAL =
   /^[^.]+$|\.(local|localhost|localdomain|intranet|internal|private|corp|home|lan|home\.arpa)$/;
-const DAY = 86_400 * SECOND;
 
 /**
  * `kind` says what to do: `offline` is worth another try later and `failed` right away, `denied` needs a new sign-in

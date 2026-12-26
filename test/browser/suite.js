@@ -548,7 +548,7 @@ export function suite(engine) {
       await page.waitForTimeout(1500);
       cattr.records[0].removed = true;
       await page.clock.fastForward(10_000);
-      const notice = page.locator('#notices section').filter({ hasText: 'was deleted' });
+      const notice = page.locator('#notices section').filter({ hasText: 'deleted in the panel' });
       await notice.getByText('“Read the server logs” (Internal tools) is not running anymore').waitFor();
       await page.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
       await notice.getByRole('button', { name: /^Count since 12:00/ }).click();
