@@ -128,7 +128,8 @@ export async function openTimer({ session, store, version, leave, reopen }) {
       }
       return { key, message: explain(notice), actions, problem: true };
     });
-    if (stopped && !running.size && Date.now() < stopped.until) {
+    if (running.size) stopped = undefined; // The person went on to something else.
+    if (stopped && Date.now() < stopped.until) {
       const actions = [[text.startAgain, startAgain]];
       return [...problems, { message: text.stoppedAll(stopped.tasks.length), actions }];
     }

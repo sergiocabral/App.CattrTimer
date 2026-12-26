@@ -645,6 +645,15 @@ export function suite(engine) {
       await page.getByRole('button', { name: 'Start again' }).click();
       await page.locator('#count').filter({ hasText: '2 tasks running' }).waitFor();
       assert.equal(await page.getByText('2 tasks stopped.').isVisible(), false);
+
+      // Who starts another thing does not want the old ones back.
+      await page.click('#stop-all');
+      await page.getByText('2 tasks stopped.').waitFor();
+      await time(page, 'Write the API tests').click();
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
+      await time(page, 'Write the API tests').click();
+      await page.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
+      assert.equal(await page.getByText('2 tasks stopped.').isVisible(), false);
     });
 
     test('the keyboard is enough', async (t) => {
