@@ -822,23 +822,36 @@ test('a start whose answer got lost leaves one mark, which belongs to this brows
   assert.equal(browser.tracker.state().running.get(1).own, true);
 });
 
-test('a start that Cattr only does after another try leaves one mark, which belongs to this browser', async (t) => {
-  const { cattr, clock, browser } = await setup(t);
-  let late;
-  cattr.trouble = (path, body) => {
-    if (!isMark(path, body)) return undefined;
-    if (!late) {
-      late = { ...body, id: 1, from: Date.parse(body.start_at), to: Date.parse(body.end_at) };
-      return 'drop';
-    }
-    if (!cattr.records.length) cattr.records.push(late);
-    return undefined;
-  };
-  await browser.tracker.start(1);
-  await browser.tracker.sync();
-  assert.deepEqual(cattr.history(clock.zero), [[1, -2, -1]]);
-  assert.equal(browser.tracker.state().running.get(1).own, true);
-});
+for (const [moment, request] of [
+  ['before the app looks for its record', 2],
+  ['before the next try', 3],
+  ['before a try some seconds later', 5],
+]) {
+  test(`a start that Cattr does late leaves one mark, which belongs to this browser (${moment})`, async (t) => {
+    const { cattr, clock, browser } = await setup(t);
+    await browser.tracker.start(1);
+    clock.pass(60);
+    await browser.tracker.stop([1]);
+    // The record is where the mark would be. The first try to put it a few seconds later is the one that takes long.
+    let late;
+    let count = 0;
+    cattr.trouble = (path, body) => {
+      if (!late && isMark(path, body) && !taken(cattr, body)) {
+        late = { ...body, id: 9, from: Date.parse(body.start_at), to: Date.parse(body.end_at) };
+        return 'drop';
+      }
+      if (late && ++count === request) cattr.records.push(late);
+      return undefined;
+    };
+    await browser.tracker.start(1);
+    await browser.tracker.sync();
+    assert.deepEqual(cattr.history(clock.zero), [
+      [1, 0, 60],
+      [1, 61, 62],
+    ]);
+    assert.equal(browser.tracker.state().running.get(1)?.own, true);
+  });
+}
 
 test('a task that this browser started is its own, even if another device had started it before', async (t) => {
   const { cattr, clock, browser } = await setup(t);

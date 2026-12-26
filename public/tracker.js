@@ -386,10 +386,16 @@ export class Tracker extends EventTarget {
     }
   }
 
-  async #start({ taskId, at, tried, until }, marks) {
+  async #start({ taskId, at, tried, until }, before) {
+    let marks = before;
     // It may be running already: another device started it, or the answer to a first try got lost.
-    const found = doneBy(marks, { taskId, at });
-    if (!found && tried && (await this.#hasEnded(taskId, at))) return marks;
+    let found = doneBy(marks, { taskId, at });
+    if (!found && tried && (await this.#hasRecord(taskId, at))) {
+      // The record may be the mark itself, if Cattr has just done the first try. If not, the run came and went.
+      marks = await this.#marks();
+      found = doneBy(marks, { taskId, at });
+      if (!found) return marks;
+    }
     const mark = found ?? (await this.#mark(taskId, at));
     if (mark.startedAt >= at) this.#store.set(`own.${mark.id}`, { at });
     const together = marks.some((other) => other.taskId !== taskId);
@@ -398,8 +404,8 @@ export class Tracker extends EventTarget {
     return found ? marks : [...marks, mark];
   }
 
-  /** Whether the run of this click came and went: it reached Cattr in a first try, and another device stopped it. */
-  async #hasEnded(taskId, at) {
+  /** Whether a start reached Cattr in a first try. Another device may have stopped the task since then. */
+  async #hasRecord(taskId, at) {
     const records = await this.#cattr.records(at, at + TOLERANCE);
     return records.some((record) => record.taskId === taskId && record.from >= at);
   }
