@@ -96,7 +96,7 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 ## Limits
 
 1. While a task runs, the Cattr panel only shows the second of the mark. Whoever deletes the mark there cancels the run.
-2. Closing the app does not stop the tasks.
+2. Closing the app or signing out does not stop the tasks.
 3. Browsers may suspend a page that stays hidden for long, and then the beeps do not play. Prefer the small window or the installed app.
 4. Browsers only let a page make sounds after a click in it. Starting a task is enough.
 5. A task started in the official desktop app does not show as running here. Its time shows up after that app sends it. If the server accepts one record at a time, use only one of the two apps at a time: Cattr refuses what the other one sends about the same moment.
