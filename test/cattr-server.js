@@ -13,6 +13,8 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       { id: 3, full_name: 'Leo Prado', email: 'leo@example.org', password: 'secret' },
     ],
     projects: { 1: 'Website', 2: 'Internal tools' },
+    /** Projects that everybody sees and where nobody may create tasks. */
+    closedProjects: [],
     tasks: [
       { id: 1, name: 'Review the checkout flow', project: 1, open: true, users: [2] },
       { id: 2, name: 'Write the API tests', project: 1, open: true, users: [2] },
@@ -55,10 +57,15 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       mouse_fill: record.mouse_fill ?? null,
       keyboard_fill: record.keyboard_fill ?? null,
       ...(relations?.includes('task.project') && {
-        task: { id: task.id, task_name: task.name, project: { name: cattr.projects[task.project] } },
+        task: showTask(task),
       }),
     };
   };
+  const showTask = ({ id, name, project }) => ({
+    id,
+    task_name: name,
+    project: { id: project, name: cattr.projects[project] },
+  });
   const invalid = (fields) => [
     422,
     { code: 'validation_failed', message: 'The given data failed to pass validation.', fields },
@@ -79,17 +86,29 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       return [204];
     },
     'tasks/list'({ where }) {
-      const [, [userId]] = where['users.id'];
-      const tasks = cattr.tasks.filter((task) => task.open && task.users.includes(userId));
-      return [
-        200,
-        tasks.map(({ id, name, project }) => ({
-          id,
-          task_name: name,
-          project: { name: cattr.projects[project] },
-        })),
-      ];
+      const [, ids] = where.id ?? [];
+      const [, [userId]] = where['users.id'] ?? [undefined, []];
+      const wanted = (task) => (ids ? ids.includes(task.id) : task.open && task.users.includes(userId));
+      return [200, cattr.tasks.filter(wanted).map(showTask)];
     },
+    'tasks/create'({ project_id: project, task_name: name, description, users = [], status_id: status }) {
+      const fields = {};
+      if (!(project in cattr.projects)) fields.project_id = ['The selected project id is invalid.'];
+      if (!name?.trim()) fields.task_name = ['The task name field is required.'];
+      if (description === '') fields.description = ['The description must be a string.'];
+      if (Object.keys(fields).length) return invalid(fields);
+      if (cattr.closedProjects.includes(project)) {
+        return [403, { code: 'authorization.forbidden', message: 'This action is unauthorized' }];
+      }
+      const id = Math.max(...cattr.tasks.map((task) => task.id)) + 1;
+      cattr.tasks.push({ id, name: name.trim(), project, open: status === 1, users, description });
+      return [200, { id, task_name: name.trim(), project_id: project, status_id: status }];
+    },
+    'projects/list': () => [
+      200,
+      Object.entries(cattr.projects).map(([id, name]) => ({ id: Number(id), name, source: 'internal' })),
+    ],
+    'statuses/list': () => [200, [{ id: 1, name: 'Open', active: true, order: 1 }]],
     'time-intervals/list'({ where = {}, with: relations, orderBy, limit }, userId) {
       const value = (record, field) =>
         ({ start_at: record.from, end_at: record.to })[field] ?? record[field] ?? null;

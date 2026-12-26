@@ -39,6 +39,16 @@ export class Tracker extends EventTarget {
     return this.#store.get('tasks') ?? [];
   }
 
+  /** Tasks with time today that are not in the list anymore, closed in the panel for example. */
+  get others() {
+    return this.#store.get('others') ?? [];
+  }
+
+  /** The projects that may receive a new task. */
+  get projects() {
+    return this.#store.get('projects') ?? [];
+  }
+
   /** Whether the server accepts tasks at the same time. Unknown until there is a record to ask about. */
   get simultaneous() {
     return this.#store.get('simultaneous');
@@ -51,7 +61,7 @@ export class Tracker extends EventTarget {
 
   /** The clicks that did not reach Cattr stay. */
   forget() {
-    for (const key of ['tasks', 'simultaneous', 'reading']) this.#store.set(key);
+    for (const key of ['tasks', 'others', 'projects', 'simultaneous', 'reading']) this.#store.set(key);
   }
 
   #changed() {
@@ -102,10 +112,11 @@ export class Tracker extends EventTarget {
       running.delete(click.taskId);
     };
 
-    for (const { id, taskId, startedAt, name, project } of marks) {
+    for (const { id, taskId, startedAt, name, project, projectId } of marks) {
       // With two marks for the same task, given by two devices, the first one counts.
       if (running.get(taskId)?.startedAt <= startedAt) continue;
-      running.set(taskId, { startedAt, name, project, own: Boolean(this.#store.get(`own.${id}`)) });
+      const own = Boolean(this.#store.get(`own.${id}`));
+      running.set(taskId, { startedAt, name, project, projectId, own });
     }
     for (const [, click] of this.#store.list('outbox')) {
       const { type, taskId, at } = click;
@@ -128,6 +139,46 @@ export class Tracker extends EventTarget {
       if (taken) await this.#askAboutOverlap(taken);
     });
     this.#changed();
+  }
+
+  async loadProjects() {
+    const projects = await this.#insist(() => this.#cattr.projects());
+    this.#store.set('projects', projects);
+    return projects;
+  }
+
+  /**
+   * Creates a task and returns its id. If the person already has an open task with this name in this project, it is
+   * that one: nobody could tell the two apart, and it is what a try whose answer got lost leaves behind.
+   */
+  async create(task) {
+    const isIt = ({ name, projectId }) => name === task.name && projectId === task.projectId;
+    const find = async () => (await this.#insist(() => this.#cattr.tasks())).find(isIt)?.id;
+    let id = await find();
+    try {
+      id ??= await this.#insist(() => this.#cattr.createTask(task));
+    } catch (error) {
+      if (error.kind === 'refused') throw error;
+      id = await find();
+      if (!id) throw error;
+    }
+    const { name, project, projectId } = task;
+    this.#store.set('tasks', [
+      ...this.tasks.filter((one) => one.id !== id),
+      { id, name, project, projectId },
+    ]);
+    this.#changed();
+    return id;
+  }
+
+  /** For what the person is waiting for: they see the failure, instead of another try later. */
+  async #insist(job) {
+    try {
+      return await job();
+    } catch (error) {
+      if (error.kind === 'denied') this.dispatchEvent(new Event('denied'));
+      throw error;
+    }
   }
 
   /** Sends the clicks and reads what is running. Calls during a turn share the next one. */
@@ -174,6 +225,23 @@ export class Tracker extends EventTarget {
       const known = marks.some(({ id }) => key === `own.${id}`);
       if (!known && this.#now() - since > DAY) this.#store.set(key);
     }
+    await this.#nameOthers(seconds.map(([taskId]) => taskId));
+  }
+
+  /** Finds out what the tasks with time today that are not in the list are called. */
+  async #nameOthers(withTime) {
+    const open = new Set(this.tasks.map(({ id }) => id));
+    const others = this.others.filter(({ id }) => withTime.includes(id) && !open.has(id));
+    const missing = withTime.filter((id) => !open.has(id) && !others.some((task) => task.id === id));
+    if (missing.length) {
+      const found = await this.#cattr.tasksById(missing).catch((error) => {
+        if (error.kind !== 'refused') throw error;
+        return [];
+      });
+      const unknown = (id) => ({ id, name: `#${id}`, project: '' });
+      others.push(...missing.map((id) => found.find((task) => task.id === id) ?? unknown(id)));
+    }
+    this.#store.set('others', others.length ? others : undefined);
   }
 
   async #send() {

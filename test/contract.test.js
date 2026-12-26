@@ -7,7 +7,7 @@ import { startCattr } from './cattr-server.js';
 /**
  * What the app expects from Cattr. It runs against the small server of the tests and, with CATTR_TEST_SERVER,
  * CATTR_TEST_EMAIL and CATTR_TEST_PASSWORD, against a real one, which shows whether both behave the same way.
- * Use a server made for tests: these records are removed at the end, but they are real while the test runs.
+ * Use a server made for tests: these records are real until the end of the run, and the task that it creates stays.
  */
 
 const {
@@ -90,6 +90,7 @@ test('a mark is found again, and an ordinary record is not taken for one', async
       startedAt: at(0),
       name: first.name,
       project: first.project,
+      projectId: first.projectId,
     },
   ]);
   await cattr.remove(id);
@@ -157,6 +158,26 @@ test('the last record is the one that starts last', async () => {
   const last = await cattr.lastRecord();
   assert.deepEqual([last.taskId, last.from], [first.id, future]);
   await cattr.remove(last.id);
+});
+
+test('a new task is open, belongs to the user and accepts records', async () => {
+  const projects = await cattr.projects();
+  const project = projects.find(({ id }) => id === first.projectId);
+  assert.deepEqual(project, { id: first.projectId, name: first.project });
+  const task = { name: `Contract test ${Date.now()}`, projectId: project.id };
+  const id = await cattr.createTask({ ...task, description: 'One line\nand another' });
+  const stored = { ...task, id, project: project.name };
+  assert.deepEqual(
+    (await cattr.tasks()).find((one) => one.id === id),
+    stored,
+  );
+  assert.deepEqual(await cattr.tasksById([id]), [stored]);
+  const mark = await cattr.mark(id, at(3000));
+  await cattr.remove(mark.id);
+
+  const nowhere = { ...task, projectId: 0 };
+  await assert.rejects(cattr.createTask(nowhere), { kind: 'refused', code: 'validation_failed' });
+  await assert.rejects(cattr.createTask({ ...task, name: ' ' }), { kind: 'refused' });
 });
 
 test('a refusal says why', async () => {

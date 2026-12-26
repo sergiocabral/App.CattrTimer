@@ -500,3 +500,82 @@ test('the total of the day has the records of any program and not the marks', as
   await browser.tracker.sync();
   assert.deepEqual([browser.seconds(4), browser.seconds(1), browser.tracker.state().total], [600, 10, 620]);
 });
+
+test('a new task shows up at once, and can start right away', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  assert.deepEqual(await tracker.loadProjects(), [
+    { id: 1, name: 'Website' },
+    { id: 2, name: 'Internal tools' },
+  ]);
+  const task = { name: 'Answer the customer', projectId: 1, project: 'Website' };
+  const id = await tracker.create({ ...task, description: '' });
+  assert.deepEqual(
+    tracker.tasks.find((one) => one.id === id),
+    { ...task, id },
+  );
+  await tracker.start(id);
+  clock.pass(60);
+  await tracker.stop([id]);
+  assert.deepEqual(cattr.history(clock.zero), [[id, 0, 60]]);
+  await tracker.load();
+  assert.equal(tracker.tasks.length, 6, 'the list of Cattr has it too');
+});
+
+for (const [trouble, what] of [
+  ['lose', 'the answer gets lost'],
+  [500, 'Cattr fails'],
+]) {
+  test(`a task is not created twice when ${what}`, async (t) => {
+    const { cattr, browser } = await setup(t);
+    const task = { name: 'Answer the customer', projectId: 1, project: 'Website' };
+    const same = () => cattr.tasks.filter(({ name }) => name === task.name).length;
+    let times = 1;
+    cattr.trouble = (path) => (path === 'tasks/create' && times-- > 0 ? trouble : undefined);
+    if (trouble === 'lose') await browser.tracker.create(task);
+    else {
+      await assert.rejects(browser.tracker.create(task), { kind: 'failed' });
+      assert.equal(same(), 0, 'nothing was stored, and the person hears of it');
+      await browser.tracker.create(task);
+    }
+    assert.equal(same(), 1);
+    await browser.tracker.create(task);
+    assert.equal(same(), 1, 'the one that exists is enough');
+  });
+}
+
+test('a refusal to create a task is told, and an access that ended too', async (t) => {
+  const { cattr, browser } = await setup(t);
+  const task = { name: 'Answer the customer', projectId: 1, project: 'Website' };
+  cattr.closedProjects = [1];
+  await assert.rejects(browser.tracker.create(task), { kind: 'refused', code: 'authorization.forbidden' });
+  assert.deepEqual(browser.events, []);
+  cattr.tokens.clear();
+  await assert.rejects(browser.tracker.create(task), { kind: 'denied' });
+  assert.deepEqual(browser.events, ['denied']);
+});
+
+test('a task with time today keeps its name after it is closed in the panel', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  await browser.tracker.start(1);
+  clock.pass(60);
+  await browser.tracker.stop([1]);
+  cattr.tasks.find(({ id }) => id === 1).open = false;
+  await browser.tracker.load();
+  const closed = { id: 1, name: 'Review the checkout flow', project: 'Website', projectId: 1 };
+  assert.deepEqual(browser.tracker.others, [closed]);
+  const asked = () => cattr.requests.filter(({ body }) => body.where?.id).length;
+  assert.equal(asked(), 1);
+  await browser.tracker.load();
+  assert.equal(asked(), 1, 'one question is enough');
+
+  // A name that Cattr does not give is not a reason to stop reading the rest.
+  cattr.trouble = (path, body) => (body.where?.id ? 422 : undefined);
+  const today = startOfDay(clock.zero);
+  cattr.records.push({ id: 50, task_id: 6, user_id: 2, from: today, to: today + 60 * SECOND });
+  await browser.tracker.sync();
+  assert.deepEqual([browser.tracker.online, browser.tracker.others[1].name], [true, '#6']);
+  clock.pass(24 * 3600);
+  await browser.tracker.sync();
+  assert.deepEqual(browser.tracker.others, [], 'another day, another list');
+});

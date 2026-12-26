@@ -101,6 +101,13 @@ const toRecord = (record) => ({
   to: Date.parse(record.end_at),
 });
 
+const toTask = ({ id, task_name, project }) => ({
+  id,
+  name: task_name,
+  project: project?.name ?? '',
+  projectId: project?.id,
+});
+
 const withStart = (mark) => ({ ...mark, startedAt: mark.to + SECOND });
 
 export class Cattr {
@@ -125,8 +132,32 @@ export class Cattr {
   /** The open tasks assigned to the user. */
   async tasks() {
     const where = { 'users.id': ['=', [this.#userId]], 'status.active': ['=', 1] };
-    const tasks = await this.#call('tasks/list', { where, with: ['project'] });
-    return tasks.map(({ id, task_name, project }) => ({ id, name: task_name, project: project?.name ?? '' }));
+    return (await this.#call('tasks/list', { where, with: ['project'] })).map(toTask);
+  }
+
+  /** Any tasks that the user may see, open or not. */
+  async tasksById(ids) {
+    return (await this.#call('tasks/list', { where: { id: ['in', ids] }, with: ['project'] })).map(toTask);
+  }
+
+  /** The projects where a task may be created. Cattr hides the ones that the user does not take part in. */
+  async projects() {
+    const projects = await this.#call('projects/list', { where: { source: ['=', 'internal'] } });
+    return projects.map(({ id, name }) => ({ id, name }));
+  }
+
+  /** Stores an open task for the user. Cattr takes one without a status too, and then no list shows it. */
+  async createTask({ name, projectId, description }) {
+    const first = { where: { active: ['=', 1] }, orderBy: ['order'], limit: 1 };
+    const [status] = await this.#call('statuses/list', first);
+    const { id } = await this.#call('tasks/create', {
+      project_id: projectId,
+      task_name: name,
+      users: [this.#userId],
+      status_id: status?.id,
+      ...(description && { description }), // An empty one is refused.
+    });
+    return id;
   }
 
   /** Seconds of each task between two moments, without the records that cross one of them. */
@@ -149,6 +180,7 @@ export class Cattr {
         ...toRecord(record),
         name: record.task?.task_name ?? '',
         project: record.task?.project?.name ?? '',
+        projectId: record.task?.project?.id,
       }))
       .filter(({ from, to }) => to - from === SECOND)
       .map(withStart);
