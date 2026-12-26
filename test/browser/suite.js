@@ -707,7 +707,7 @@ export function suite(engine) {
 
     test('without a sign the countdown starts, and only a real movement of the mouse ends it', async (t) => {
       const { signedIn } = await setup(t);
-      const { page } = await signedIn(DESKTOP, (page) => page.clock.install());
+      const { page } = await signedIn(DESKTOP, fromNoon);
       await time(page, 'Read the server logs').click();
       const alert = page.locator('#alert');
       await page.clock.fastForward(9.5 * MINUTE);
@@ -727,7 +727,7 @@ export function suite(engine) {
     test('without an answer to the beeps the tasks stop, and one click starts them again', async (t) => {
       const { cattr, signedIn } = await setup(t);
       const { page } = await signedIn(DESKTOP, async (page) => {
-        await page.clock.install();
+        await fromNoon(page);
         await page.addInitScript(soundFollowsClock);
       });
       await time(page, 'Read the server logs').click();
@@ -762,7 +762,7 @@ export function suite(engine) {
     test('who was there all the time does not lose what the stop took', async (t) => {
       const { cattr, signedIn } = await setup(t);
       const { page } = await signedIn(DESKTOP, async (page) => {
-        await page.clock.install();
+        await fromNoon(page);
         await page.addInitScript(soundFollowsClock);
       });
       await time(page, 'Read the server logs').click();
@@ -785,7 +785,7 @@ export function suite(engine) {
     test('if Cattr refuses to stop the tasks, the app does not say that they stopped', async (t) => {
       const { cattr, signedIn } = await setup(t);
       const { page } = await signedIn(DESKTOP, async (page) => {
-        await page.clock.install();
+        await fromNoon(page);
         await page.addInitScript(soundFollowsClock);
       });
       await time(page, 'Read the server logs').click();
@@ -803,7 +803,7 @@ export function suite(engine) {
 
     test('what was on its way to the list does not answer the window that shows up', async (t) => {
       const { signedIn } = await setup(t);
-      const { page } = await signedIn(DESKTOP, (page) => page.clock.install());
+      const { page } = await signedIn(DESKTOP, fromNoon);
       await time(page, 'Read the server logs').click();
       await settled(page);
       await page.clock.fastForward(60 * MINUTE);
@@ -821,7 +821,7 @@ export function suite(engine) {
 
     test('if the beeps could not play, it asks', async (t) => {
       const { cattr, signedIn } = await setup(t);
-      const { page } = await signedIn(DESKTOP, (page) => page.clock.install());
+      const { page } = await signedIn(DESKTOP, fromNoon);
       await time(page, 'Read the server logs').click();
       await settled(page);
       await page.clock.fastForward(60 * MINUTE);
@@ -856,7 +856,7 @@ export function suite(engine) {
     test('closed for an hour, it asks when it opens again', async (t) => {
       const { signedIn } = await setup(t);
       let clock; // The same for every window, and it goes on while there is none.
-      const { page, open } = await signedIn(DESKTOP, (page) => (clock ??= page.clock.install()));
+      const { page, open } = await signedIn(DESKTOP, (page) => (clock ??= fromNoon(page)));
       await time(page, 'Read the server logs').click();
       await settled(page);
       await page.close();
@@ -870,7 +870,7 @@ export function suite(engine) {
     test('with two windows, only one beeps, and the mouse over any of them is enough', async (t) => {
       const { signedIn } = await setup(t);
       const { page, open } = await signedIn(DESKTOP, async (page) => {
-        await page.clock.install();
+        await fromNoon(page);
         await page.addInitScript(soundFollowsClock);
         await page.addInitScript(countTones);
       });
@@ -891,7 +891,7 @@ export function suite(engine) {
 
     test('turned off in the settings, it never checks', async (t) => {
       const { signedIn } = await setup(t);
-      const { page } = await signedIn(DESKTOP, (page) => page.clock.install());
+      const { page } = await signedIn(DESKTOP, fromNoon);
       await page.click('#open-settings');
       await page.getByLabel('Check that I am here').uncheck();
       await page.click('#close-settings');
@@ -925,7 +925,7 @@ export function suite(engine) {
       const { signedIn } = await setup(t);
       let use;
       const { page } = await signedIn(DESKTOP, async (page) => {
-        await page.clock.install();
+        await fromNoon(page);
         const session = await page.context().newCDPSession(page);
         const { targetInfo } = await session.send('Target.getTargetInfo');
         const permissions = ['idleDetection'];
@@ -1004,6 +1004,9 @@ const elsewhere = (page, places) =>
       response: await route.fetch({ url: places[hostname] + pathname.slice(1) + search }),
     });
   });
+
+/** The clock of the page goes on from noon, and the test moves it forward without crossing midnight by chance. */
+const fromNoon = (page) => page.clock.install({ time: startOfDay(Date.now()) + 12 * 60 * MINUTE });
 
 /** The browser joins the movements of the same frame in one. */
 async function moveMouse(page) {
