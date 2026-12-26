@@ -121,7 +121,7 @@ npm run test:browser
 
 `verify` checks the format and runs the tests against a small Cattr that lives in memory. `test:browser` runs the whole app in Chromium, Firefox and, outside Windows, WebKit. The code of the browser is in `public/`, without dependencies or build step, and `src/` delivers it.
 
-To check that the small Cattr behaves like a real one, run the contract tests against a server made for tests. They remove the records that they create, and one task stays.
+To check that the small Cattr behaves like a real one, run the contract tests against a server made for tests, with a user who has two open tasks. They remove the records that they create, and one task stays.
 
 ```sh
 CATTR_TEST_SERVER=http://localhost:8080 CATTR_TEST_EMAIL=ana@example.org CATTR_TEST_PASSWORD=secret node --test test/contract.test.js

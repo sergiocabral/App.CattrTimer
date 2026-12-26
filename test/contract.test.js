@@ -7,7 +7,8 @@ import { startCattr } from './cattr-server.js';
 /**
  * What the app expects from Cattr. It runs against the small server of the tests and, with CATTR_TEST_SERVER,
  * CATTR_TEST_EMAIL and CATTR_TEST_PASSWORD, against a real one, which shows whether both behave the same way.
- * Use a server made for tests: these records are real until the end of the run, and the task that it creates stays.
+ * Use a server made for tests, with a user who has two open tasks: these records are real until the end of the run, and
+ * the task that it creates stays.
  */
 
 const {
@@ -16,10 +17,9 @@ const {
   CATTR_TEST_PASSWORD: password = 'secret',
 } = process.env;
 
-// An empty hour of a random day of the past, always the same for the whole run.
-const day = startOfDay(Date.now(), -40 - Math.floor(Math.random() * 300));
-const start = day + 10 * 3600 * SECOND;
-const at = (seconds) => start + seconds * SECOND;
+/** A random day of the past, always the same for the whole run. */
+let day;
+const at = (seconds) => day + (10 * 3600 + seconds) * SECOND;
 
 let fake;
 let server;
@@ -34,6 +34,10 @@ before(async () => {
   session = await signIn(server, email, password);
   cattr = new Cattr(session);
   [first, second] = await cattr.tasks();
+  assert.ok(second, 'this user needs two open tasks');
+  // It has to be an empty day, because the tests remove all that is in it.
+  do day = startOfDay(Date.now(), -40 - Math.floor(Math.random() * 3000));
+  while ((await cattr.records(startOfDay(day, -1), startOfDay(day, 2))).length);
 });
 
 after(async () => {
