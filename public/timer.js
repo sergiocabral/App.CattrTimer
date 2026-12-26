@@ -257,11 +257,12 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     if (alarm) show();
   }
 
+  /** The clock of the computer may also go back. */
+  const due = (last, pace) => Math.abs(Date.now() - last) >= pace;
+
   function tick() {
     if (ready && computer.active) presence.sign();
     if (ready) presence.tick();
-    // The clock of the computer may also go back.
-    const due = (last, pace) => Math.abs(Date.now() - last) >= pace;
     if (!document.hidden && due(loaded, store.get('tasks') ? TASKS_PACE : PACE)) load();
     else if (due(synced, document.hidden ? HIDDEN_PACE : PACE)) sync();
     show();
@@ -278,9 +279,11 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     if (ready) presence.tick();
     show();
   });
+  // Who comes back may have created a task in the panel.
+  const back = () => (due(loaded, PACE) ? load() : sync());
   addEventListener('online', sync);
-  addEventListener('focus', sync);
-  document.addEventListener('visibilitychange', () => document.hidden || (show(), sync()));
+  addEventListener('focus', back);
+  document.addEventListener('visibilitychange', () => document.hidden || (show(), back()));
   // With the app closed, a click that is still on its way would only go the next time it opens in this browser.
   onbeforeunload = (event) => {
     if (tracker.waiting) event.preventDefault();

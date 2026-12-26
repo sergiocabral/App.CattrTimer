@@ -398,6 +398,18 @@ export function suite(engine) {
       assert.deepEqual(await names(), ['Old closed task'], 'the search finds it too');
     });
 
+    test('a task created in the panel is there when the person comes back', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      const created = { id: 7, name: 'Answer the new tickets', project: 1, open: true, users: [2] };
+      cattr.tasks.push(created);
+      await page.clock.fastForward(15_000);
+      await page.waitForTimeout(1200);
+      assert.equal(await page.getByText(created.name).isVisible(), false);
+      await page.evaluate(() => dispatchEvent(new Event('focus')));
+      await page.getByText(created.name).waitFor({ timeout: 3000 });
+    });
+
     test('while the first tasks do not come, the list shows its shape', async (t) => {
       const { cattr, device } = await setup(t);
       let release;
