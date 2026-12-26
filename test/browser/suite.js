@@ -986,6 +986,21 @@ export function suite(engine) {
       await alert.waitFor({ state: 'hidden' });
     });
 
+    test('who blocks the computer use hears what counts as a sign', onlyChromium, async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn();
+      await time(page, 'Read the server logs').click();
+      const notices = page.locator('#notices');
+      await notices.getByRole('button', { name: 'Allow' }).waitFor();
+      const whole = await browser.newBrowserCDPSession();
+      const session = await page.context().newCDPSession(page);
+      const { browserContextId } = (await session.send('Target.getTargetInfo')).targetInfo;
+      const permission = { name: 'idle-detection' };
+      await whole.send('Browser.setPermission', { permission, setting: 'denied', browserContextId });
+      await notices.getByText('Moving the mouse over this window is a sign.').waitFor();
+      assert.equal(await notices.getByRole('button', { name: 'Allow' }).isVisible(), false);
+    });
+
     test('the button that plays the beeps begins again if pressed again', async (t) => {
       const { signedIn } = await setup(t);
       const { page } = await signedIn(DESKTOP, async (page) => {

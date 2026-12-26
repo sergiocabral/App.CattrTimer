@@ -150,10 +150,10 @@ export async function openTimer({ session, store, version, leave, reopen }) {
       if (computer.state === 'prompt') {
         const actions = [
           [text.computerAllow, () => computer.ask()],
-          [text.notNow, remember('knows-check')],
+          [text.dismiss, remember('knows-check')],
         ];
         tips.push({ message: `${intro} ${text.computerOffer}`, actions });
-      } else if (!computer.state) {
+      } else if (computer.state !== 'granted') {
         const actions = [
           [text.gotIt, remember('knows-check')],
           [text.change, () => settings.open()],
