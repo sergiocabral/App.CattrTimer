@@ -52,6 +52,20 @@ test('the server is found by the address that the person has at hand', async () 
   assert.throws(() => serverAddress('not an address'), TypeError);
 });
 
+test('an address with http is also tried with https, without waiting for one after the other', async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    asked.push(url);
+    if (!url.startsWith('https:')) throw new TypeError('Failed to fetch');
+    return Response.json({ data: { cattr: true } });
+  });
+  assert.equal(await findServer('http://cattr.example.org/tasks'), 'https://cattr.example.org/tasks');
+  assert.equal(asked.length, 4);
+  asked.length = 0;
+  await assert.rejects(findServer('http://localhost:8080'), { kind: 'offline' });
+  assert.deepEqual(asked, ['http://localhost:8080/api/status'], 'nobody has https in their own computer');
+});
+
 test('an address without http or https is taken as https, except in the local network', () => {
   const addresses = {
     'cattr.example.org': 'https://cattr.example.org',

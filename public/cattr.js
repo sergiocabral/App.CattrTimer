@@ -4,6 +4,7 @@ import { SECOND } from './time.js';
 
 const PATIENCE = 15 * SECOND;
 const GONE = ['interval_already_deleted', 'page_not_found'];
+const LOCAL = /^(localhost|\[::1\]|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i;
 const DAY = 86_400 * SECOND;
 
 /**
@@ -67,24 +68,32 @@ async function request(server, path, { token, body } = {}) {
 export function serverAddress(text) {
   const typed = text.trim();
   if (/\s/.test(typed)) throw new TypeError('Invalid address'); // Some browsers take it for a name.
-  const local = /^(localhost|\[::1\]|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(typed);
-  const url = new URL(/^https?:\/\//i.test(typed) ? typed : `${local ? 'http' : 'https'}://${typed}`);
+  const scheme = LOCAL.test(typed) ? 'http' : 'https';
+  const url = new URL(/^https?:\/\//i.test(typed) ? typed : `${scheme}://${typed}`);
   return (url.origin + url.pathname).replace(/\/+$/, '').replace(/\/api$/, '');
 }
 
-/** Finds the server, even if the address came with the page of the panel that was open. */
+/** Finds the server, even if the address came with the page of the panel that was open or without the s of https. */
 export async function findServer(text) {
-  const address = serverAddress(text);
-  let failure;
-  for (const server of new Set([address, new URL(address).origin])) {
+  const typed = serverAddress(text);
+  const secure = LOCAL.test(new URL(typed).hostname) ? typed : typed.replace(/^http:/, 'https:');
+  const places = new Set([typed, secure].flatMap((address) => [address, new URL(address).origin]));
+  // All at once, because a place without an answer takes long.
+  const checks = [...places].map(async (server) => {
     try {
-      if ((await request(server, 'status'))?.cattr) return server;
-      failure = new CattrError('refused', { code: 'not-cattr' });
-    } catch (error) {
-      failure = error;
+      const { cattr } = await request(server, 'status');
+      return cattr ? { server } : { failure: new CattrError('refused', { code: 'not-cattr' }) };
+    } catch (failure) {
+      return { failure };
     }
+  });
+  const failures = [];
+  for (const check of checks) {
+    const { server, failure } = await check;
+    if (server) return server;
+    failures.push(failure);
   }
-  throw failure;
+  throw failures.find(({ kind }) => kind !== 'offline') ?? failures[0];
 }
 
 export async function signIn(server, email, password) {
