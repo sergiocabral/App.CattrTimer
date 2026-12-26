@@ -147,7 +147,11 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
 
   const server = createServer(async (request, response) => {
     let text = '';
-    for await (const chunk of request) text += chunk;
+    try {
+      for await (const chunk of request) text += chunk;
+    } catch {
+      return; // The page closed in the middle of the request.
+    }
     const cors = {
       'access-control-allow-origin': '*',
       'access-control-allow-headers': 'authorization,content-type,x-paginate',

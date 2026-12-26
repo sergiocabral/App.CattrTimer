@@ -84,10 +84,10 @@ export function suite(engine) {
       await enter(cattr.address, 'wrong');
       await error.filter({ hasText: 'Wrong e-mail or password' }).waitFor();
       await enter(`${cattr.address}/dashboard`, 'secret');
-      await page.locator('#tasks li').first().waitFor();
+      await ready(page);
 
       const second = await open();
-      await second.locator('#tasks li').first().waitFor();
+      await ready(second);
       await page.click('#open-settings');
       await page.click('#sign-out');
       for (const window of [page, second]) {
@@ -164,7 +164,7 @@ export function suite(engine) {
       await page.fill('#search', 'nothing like this');
       await page.getByText('No task found.').waitFor();
       await page.reload();
-      await page.locator('#tasks li').first().waitFor();
+      await ready(page);
       assert.equal((await names())[0], 'Write the API tests');
     });
 
@@ -360,7 +360,7 @@ export function suite(engine) {
         await page.addInitScript(countTones);
       });
       const other = await open();
-      await other.locator('#tasks li').first().waitFor();
+      await ready(other);
       await other.click('#count');
       await time(page, 'Read the server logs').click();
       await other.locator('#count').filter({ hasText: '1 task running' }).waitFor();
@@ -384,7 +384,7 @@ export function suite(engine) {
       await page.waitForTimeout(1500);
       assert.equal(await page.locator('#alert').isVisible(), false);
       await page.reload();
-      await page.locator('#tasks li').first().waitFor();
+      await ready(page);
       await page.click('#open-settings');
       assert.equal(await page.getByLabel('Check that I am here').isChecked(), false);
     });
@@ -449,12 +449,15 @@ export function suite(engine) {
 const time = (page, task) => page.locator('#tasks li').filter({ hasText: task }).locator('.time');
 const color = (locator) => locator.evaluate((element) => getComputedStyle(element).backgroundColor);
 
+/** Waits until the app has read everything. To open it is a sign of the person, and it counts at that moment. */
+const ready = (page) => page.locator('main:has(#tasks li) #refresh-all:not(.busy)').waitFor();
+
 async function signIn(page, cattr) {
   await page.fill('[name=server]', cattr.address);
   await page.fill('[name=email]', 'ana@example.org');
   await page.fill('[name=password]', 'secret');
   await page.click('#sign-in button');
-  await page.locator('#tasks li').first().waitFor();
+  await ready(page);
 }
 
 /** The browser joins the movements of the same frame in one. */
@@ -488,12 +491,18 @@ function soundFollowsClock() {
   });
 }
 
+/** The beeps that are going to sound. With two windows, the one that gives way cancels its own before the first. */
 function countTones() {
   window.tones = 0;
   window.OscillatorNode = class extends OscillatorNode {
     constructor(...options) {
       super(...options);
       window.tones += 1;
+    }
+
+    stop(when) {
+      super.stop(when);
+      if (when === undefined) window.tones -= 1;
     }
   };
 }
