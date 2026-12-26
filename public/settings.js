@@ -64,6 +64,7 @@ export function settingsPage({
   $('#close-settings').onclick = () => dialog.close();
   $('#sign-out').onclick = ({ target }) => {
     target.disabled = true;
+    target.textContent = text.signingOut;
     leave();
   };
 

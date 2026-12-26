@@ -87,6 +87,8 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 | ----------------------------------------- | --------------------------------------------------------------- |
 | Server address, e-mail and settings       | In your browser                                                 |
 | Access to Cattr, received at the sign-in  | In your browser, until you sign out                             |
+| A copy of your tasks and of today's hours | In your browser, until you sign out                             |
+| Clicks that Cattr has not received yet    | In your browser, until it does                                  |
 | Password                                  | In the password manager of the browser, if you accept its offer |
 | Running tasks and records                 | In Cattr                                                        |
 | Anything on the server that runs this app | Nothing. It only delivers the pages.                            |

@@ -102,7 +102,7 @@ export function suite(engine) {
       }
       assert.equal(cattr.tokens.size, 0, 'the access ended in Cattr too');
       const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
-      assert.doesNotMatch(stored, /secret/);
+      assert.doesNotMatch(stored, /secret|token|Read the server logs|Internal tools/);
     });
 
     test('the sign-in tells the refusals of Cattr apart, and goes to what is wrong', async (t) => {
@@ -460,6 +460,11 @@ export function suite(engine) {
       cattr.hold = () => new Promise(() => {});
       await page.click('#open-settings');
       await page.click('#sign-out');
+      assert.equal(
+        await page.evaluate(() => localStorage.getItem('cattr-timer:session')),
+        null,
+        'right away',
+      );
       await page.locator('#sign-in').waitFor({ timeout: 10_000 }); // The patience of a request is longer.
     });
 

@@ -123,6 +123,7 @@ const en = {
       'Signing out does not stop the # running tasks.',
     ),
   signOut: 'Sign out',
+  signingOut: 'Signing out…',
 
   areYouThere: 'Are you there?',
   countdown: 'Without a sign, the tasks stop. Move the mouse over this window.',
@@ -260,6 +261,7 @@ const pt = {
       'Sair não para as # tarefas que estão rodando.',
     ),
   signOut: 'Sair',
+  signingOut: 'Saindo…',
 
   areYouThere: 'Você está aí?',
   countdown: 'Sem um sinal, as tarefas param. Passe o mouse sobre esta janela.',

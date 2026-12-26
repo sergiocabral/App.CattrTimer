@@ -22,7 +22,10 @@ const FAREWELL = 3 * SECOND;
 const SMALL_WINDOW = 'cattr-timer';
 const SEVERAL = 'https://github.com/sergiocabral/App.CattrTimer#several-tasks-at-the-same-time';
 
-/** The screen with the tasks. `leave` goes back to the sign-in with a message, and `reopen` starts the page again. */
+/**
+ * The screen with the tasks. `leave` forgets the access and goes back to the sign-in, with a message and after what it
+ * has to wait for. `reopen` starts the page again.
+ */
 export async function openTimer({ session, store, version, leave, reopen }) {
   const cattr = new Cattr(session);
   const lock = windowLock(`cattr-timer:${session.server}|${session.user.id}`, store);
@@ -198,12 +201,13 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     stopped = undefined;
   }
 
-  async function signOut() {
+  /** The access leaves this browser right away, even if the person closes the window now. Then Cattr hears of it. */
+  function signOut() {
     leaving = true;
     const { waiting } = tracker;
-    await Promise.race([cattr.signOut().catch(() => {}), new Promise((done) => setTimeout(done, FAREWELL))]);
-    tracker.forget();
-    leave(waiting ? text.waiting(waiting) : '');
+    const heard = cattr.signOut().catch(() => {});
+    const tired = new Promise((done) => setTimeout(done, FAREWELL));
+    leave(waiting ? text.waiting(waiting) : '', Promise.race([heard, tired]));
   }
 
   tracker.addEventListener('change', show);

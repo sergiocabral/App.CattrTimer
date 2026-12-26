@@ -45,6 +45,7 @@ async function request(server, path, { token, body } = {}) {
       body: body && JSON.stringify(body),
       cache: 'no-store',
       credentials: 'omit',
+      keepalive: path === 'auth/logout', // It goes on if the window closes.
       signal: AbortSignal.timeout(PATIENCE),
     });
     answer = await response.text();

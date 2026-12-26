@@ -35,6 +35,7 @@ function mixed(address) {
 }
 
 function showSignIn(message) {
+  forgetTasks();
   const form = $('#sign-in');
   const last = browser.get('login');
   const submit = $('button.primary', form);
@@ -95,12 +96,13 @@ function open(session) {
     session,
     version: config.version,
     store: new Store(localStorage, `${APP}:${session.server}|${session.user.id}`),
-    leave(message) {
+    async leave(message, farewell) {
       // Another window may have signed out before, or even in again.
       if (browser.get('session')?.token === session.token) {
         browser.set('message', message || undefined); // For all the windows.
         browser.set('session');
       }
+      await farewell;
       restart();
     },
     reopen: restart,

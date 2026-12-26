@@ -69,11 +69,6 @@ export class Tracker extends EventTarget {
     return this.#store.get('reading') ?? { marks: [], totals: { day: 0, seconds: [] } };
   }
 
-  /** The clicks that did not reach Cattr stay. */
-  forget() {
-    for (const key of ['tasks', 'others', 'projects', 'simultaneous', 'reading']) this.#store.set(key);
-  }
-
   #changed() {
     this.dispatchEvent(new Event('change'));
   }
