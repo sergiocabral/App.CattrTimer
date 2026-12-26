@@ -1,0 +1,39 @@
+/** Times are milliseconds, always cut to the second, which is the precision of Cattr. */
+export const SECOND = 1000;
+export const MINUTE = 60 * SECOND;
+
+export const toSecond = (time) => Math.floor(time / SECOND) * SECOND;
+
+/** The midnight that starts the day of `time`, or the one some days later, in the time zone of the device. */
+export function startOfDay(time, daysLater = 0) {
+  const date = new Date(time);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + daysLater).getTime();
+}
+
+/** Splits a stretch at midnight: Cattr only adds to a day the records that fit entirely in it. */
+export function splitByDay(from, to) {
+  const pieces = [];
+  for (let start = from; start < to; start = startOfDay(start, 1)) {
+    pieces.push({ from: start, to: Math.min(to, startOfDay(start, 1) - SECOND) });
+  }
+  return pieces.filter((piece) => piece.from < piece.to);
+}
+
+/** What is left of a stretch without the taken ones. As in Cattr, the first and the last second are part of it. */
+export function subtract({ from, to }, taken) {
+  const free = [];
+  let start = from;
+  for (const record of [...taken].sort((a, b) => a.from - b.from)) {
+    if (record.to < start || record.from > to) continue;
+    free.push({ from: start, to: record.from - SECOND });
+    start = record.to + SECOND;
+  }
+  free.push({ from: start, to });
+  return free.filter((piece) => piece.from < piece.to);
+}
+
+/** Seconds as 01:32:28. */
+export function clock(seconds) {
+  const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, Math.floor(seconds) % 60];
+  return parts.map((part) => String(part).padStart(2, '0')).join(':');
+}

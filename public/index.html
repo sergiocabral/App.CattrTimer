@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>Cattr Timer</title>
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/icon-180.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <svg hidden>
+      <symbol id="icon-refresh" viewBox="0 0 24 24">
+        <path d="M20 12a8 8 0 1 1-2.3-5.7M20 3v4.5h-4.5" />
+      </symbol>
+      <symbol id="icon-window" viewBox="0 0 24 24">
+        <path d="M13 4h7v7M20 4l-9 9M10 5H5v14h14v-5" />
+      </symbol>
+      <symbol id="icon-settings" viewBox="0 0 24 24">
+        <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+        <circle cx="16" cy="7" r="2.5" />
+        <circle cx="8" cy="17" r="2.5" />
+      </symbol>
+      <symbol id="icon-star" viewBox="0 0 24 24">
+        <path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" />
+      </symbol>
+      <symbol id="icon-stop" viewBox="0 0 24 24">
+        <rect x="6" y="6" width="12" height="12" rx="1.5" />
+      </symbol>
+    </svg>
+
+    <form id="sign-in" hidden>
+      <img src="icons/icon.svg" alt="" width="56" height="56" />
+      <h1>Cattr Timer</h1>
+      <p data-text="signInHelp"></p>
+      <label>
+        <span data-text="server"></span>
+        <input
+          name="server"
+          type="text"
+          inputmode="url"
+          autocomplete="url"
+          autocapitalize="none"
+          spellcheck="false"
+          placeholder="https://cattr.example.org"
+          required
+        />
+      </label>
+      <label>
+        <span data-text="email"></span>
+        <input name="email" type="email" autocomplete="username" required />
+      </label>
+      <label>
+        <span data-text="password"></span>
+        <input name="password" type="password" autocomplete="current-password" required />
+      </label>
+      <p class="error" role="alert"></p>
+      <button class="primary" data-text="signIn"></button>
+    </form>
+
+    <main hidden>
+      <header>
+        <input id="search" type="search" data-hint="search" autocomplete="off" spellcheck="false" />
+        <button id="refresh-all" class="round" type="button" data-label="refresh">
+          <svg><use href="#icon-refresh" /></svg>
+        </button>
+        <button id="open-window" class="round" type="button" data-label="window" hidden>
+          <svg><use href="#icon-window" /></svg>
+        </button>
+        <button id="open-settings" class="round" type="button" data-label="settings">
+          <svg><use href="#icon-settings" /></svg>
+        </button>
+      </header>
+      <div id="notices" role="status"></div>
+      <ul id="tasks"></ul>
+      <p id="empty" hidden></p>
+      <footer>
+        <div>
+          <strong id="count"></strong>
+          <span id="status"></span>
+        </div>
+        <button id="stop-all" type="button">
+          <svg><use href="#icon-stop" /></svg>
+          <span id="total"></span>
+        </button>
+      </footer>
+    </main>
+
+    <dialog id="alert" aria-labelledby="alert-title">
+      <h2 id="alert-title"></h2>
+      <p id="alert-text"></p>
+      <div class="actions"></div>
+    </dialog>
+
+    <dialog id="preferences" aria-labelledby="preferences-title">
+      <h2 id="preferences-title" data-text="settings"></h2>
+      <section id="presence">
+        <label class="switch">
+          <input name="on" type="checkbox" />
+          <span data-text="presenceOn"></span>
+        </label>
+        <p data-text="presenceHelp"></p>
+        <label class="line">
+          <span data-text="presenceMinutes"></span>
+          <input name="minutes" type="number" min="1" max="240" step="1" inputmode="numeric" />
+        </label>
+        <p id="computer"></p>
+        <div class="actions">
+          <button id="test-beeps" type="button" data-text="testBeeps"></button>
+          <button id="allow-computer" type="button" data-text="computerAllow" hidden></button>
+        </div>
+      </section>
+      <section>
+        <p id="account"></p>
+        <p id="overlap"></p>
+        <p id="version"></p>
+      </section>
+      <div class="actions">
+        <button id="sign-out" type="button" data-text="signOut"></button>
+        <button id="close-settings" class="primary" type="button" data-text="close"></button>
+      </div>
+    </dialog>
+
+    <template id="task">
+      <li>
+        <div>
+          <span class="name"></span>
+          <span class="project"></span>
+        </div>
+        <button class="star" type="button">
+          <svg><use href="#icon-star" /></svg>
+        </button>
+        <button class="time" type="button"></button>
+      </li>
+    </template>
+    <noscript>Cattr Timer needs JavaScript.</noscript>
+  </body>
+</html>
