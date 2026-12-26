@@ -264,6 +264,9 @@ noscript,
   display: grid;
   gap: 16px;
   align-content: start;
+  max-height: 100%;
+  overflow-y: auto;
+  scroll-padding: 16px 0;
   padding: max(28px, env(safe-area-inset-top)) max(24px, 50% - 182px) 28px;
 }
 
@@ -1047,7 +1050,8 @@ dialog form {
     align-self: center;
     justify-self: center;
     width: 440px;
-    padding: 36px;
+    max-height: calc(100% - 32px);
+    padding: 28px 36px;
   }
 }
 

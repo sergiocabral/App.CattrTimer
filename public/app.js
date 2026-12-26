@@ -72,22 +72,28 @@ function showSignIn(message) {
   const last = browser.get('login');
   const submit = $('button.primary', form);
   const show = $('#show-password');
+  const error = $('.error', form);
   form.server.value = last?.server ?? config.server ?? '';
   form.email.value = last?.email ?? '';
-  $('.error', form).textContent = message ?? '';
   form.hidden = false;
   show.onclick = () => {
     const hidden = form.password.type === 'password';
     form.password.type = hidden ? 'text' : 'password';
     show.ariaPressed = String(hidden);
   };
+  /** In a short window the form scrolls, and the message has to be in sight. */
+  const say = (...words) => {
+    error.replaceChildren(...words);
+    for (const part of [submit, error]) part.scrollIntoView({ block: 'nearest' });
+  };
   [form.server, form.email, form.password].find((field) => !field.value)?.focus();
+  if (message) say(message);
 
   form.onsubmit = async (event) => {
     event.preventDefault();
     submit.disabled = true;
     submit.textContent = text.signingIn;
-    $('.error', form).textContent = '';
+    error.textContent = '';
     let wrong = form.server;
     try {
       const server = await findServer(form.server.value);
@@ -100,10 +106,11 @@ function showSignIn(message) {
       form.password.value = '';
       form.hidden = true;
       open(session);
-    } catch (error) {
-      $('.error', form).replaceChildren(...[await explain(error, form.server.value)].flat());
+    } catch (failure) {
+      const reason = await explain(failure, form.server.value);
       wrong.focus();
       if (wrong === form.password) wrong.select();
+      say(...[reason].flat());
     } finally {
       submit.disabled = false;
       submit.textContent = text.signIn;

@@ -129,6 +129,39 @@ export function suite(engine) {
       }
     });
 
+    test('in a short window the sign-in scrolls, and what went wrong is in sight', async (t) => {
+      const { cattr, device } = await setup(t);
+      const { page } = await device();
+      const isInSight = (selector) =>
+        page.locator(selector).evaluate((element) => {
+          const { top, bottom } = element.getBoundingClientRect();
+          return top >= 0 && bottom <= innerHeight;
+        });
+      for (const [width, height] of [
+        [250, 260],
+        [460, 420],
+        [640, 360],
+        [844, 390],
+      ]) {
+        const size = `${width} × ${height}`;
+        await page.setViewportSize({ width, height });
+        await page.reload();
+        await page.locator('#sign-in').waitFor();
+        await page.mouse.move(width / 2, height / 2);
+        for (const [distance, place] of [
+          [2000, '#sign-in small'],
+          [-2000, '#sign-in h1'],
+        ]) {
+          await page.mouse.wheel(0, distance);
+          await page.waitForTimeout(300);
+          assert.equal(await isInSight(place), true, `${place} in ${size}`);
+        }
+        await enter(page, cattr, 'wrong');
+        await page.getByText('Wrong e-mail or password').waitFor();
+        assert.equal(await isInSight('#sign-in .error'), true, `the message in ${size}`);
+      }
+    });
+
     test('a page with https explains why a server without it does not answer', async (t) => {
       const { device } = await setup(t);
       const { page } = await device(DESKTOP, (page) => elsewhere(page, { 'timer.example.org': address }));
@@ -1062,10 +1095,10 @@ const color = (locator) => locator.evaluate((element) => getComputedStyle(elemen
 /** Waits until the app has read everything. To open it is a sign of the person, and it counts at that moment. */
 const ready = (page) => page.locator('main:has(#tasks li) #refresh-all:not(.busy)').waitFor();
 
-async function enter(page, cattr) {
+async function enter(page, cattr, password = 'secret') {
   await page.fill('[name=server]', cattr.address);
   await page.fill('[name=email]', 'ana@example.org');
-  await page.fill('[name=password]', 'secret');
+  await page.fill('[name=password]', password);
   await page.click('#sign-in .primary');
 }
 
