@@ -31,7 +31,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
     /**
      * Receives the path. `drop` closes the connection before the work and `lose` after it. `race` takes the time for
      * free, as when Cattr is still storing another record. A number is a status to answer, and a list has the status
-     * and the code.
+     * and the code. `page` is what a proxy shows with Cattr down.
      */
     trouble: () => undefined,
     /** Receives the path. The answer, which is ready by then, waits for the promise that it returns. */
@@ -189,6 +189,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
     cattr.requests.push({ path, body });
     const trouble = cattr.trouble(path, body);
     if (trouble === 'drop') return request.socket.destroy();
+    if (trouble === 'page') return response.writeHead(502, cors).end('<h1>Bad gateway</h1>');
     if (typeof trouble === 'number') return answer([trouble, { code: 'http.request', message: 'Trouble' }]);
     if (Array.isArray(trouble)) return answer([trouble[0], { code: trouble[1], message: 'Trouble' }]);
 

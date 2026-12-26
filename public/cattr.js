@@ -56,7 +56,8 @@ async function request(server, path, { token, body } = {}) {
     answer = JSON.parse(answer || '{}');
   } catch {
     // A page in place of an answer comes from a proxy with the server down, or from something that is not Cattr.
-    throw new CattrError(response.ok ? 'refused' : 'offline', { code: 'not-cattr' });
+    const code = response.status >= 500 ? 'unavailable' : 'not-cattr';
+    throw new CattrError(response.ok ? 'refused' : 'offline', { code });
   }
   if (response.ok) return answer.data;
   const { status } = response;

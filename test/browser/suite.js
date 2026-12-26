@@ -113,6 +113,7 @@ export function suite(engine) {
       const field = () => page.evaluate(() => document.activeElement.name);
       for (const [path, answer, words, wrong] of [
         ['status', [401, 'something'], 'not a Cattr server', 'server'],
+        ['status', 'page', 'answered with an error', 'server'],
         ['auth/login', [429, 'authorization.captcha'], 'Sign in to the Cattr panel once', 'password'],
         ['auth/login', [423, 'authorization.banned'], 'blocked you for a while', 'password'],
         ['auth/login', [429, 'too_many_requests'], 'Wait a minute', 'password'],

@@ -12,6 +12,7 @@ const config = await fetch('config.json')
 
 const REFUSALS = {
   'not-cattr': text.notCattr,
+  unavailable: text.serverTrouble,
   'authorization.unauthorized': text.wrongPassword,
   'authorization.captcha': text.captcha,
   'authorization.banned': text.banned,
@@ -31,8 +32,9 @@ async function explain(error, typed) {
 async function whyNoAnswer(address) {
   if (location.protocol !== 'https:' || /\/\/(localhost|\[::1\]|127\.)/.test(address)) return text.noServer;
   const [network, chrome] = await Promise.all(['local-network', 'local-network-access'].map(permission));
+  const near = isLocal(address) || new URL(address).hostname.endsWith('.local');
   // Only Chrome and Edge, which know the second name too, let the page reach a local server without https.
-  if (address.startsWith('http:') && !(chrome && isLocal(address))) return text.needsHttps;
+  if (address.startsWith('http:') && !(chrome && near)) return text.needsHttps;
   const allowed = (network ?? chrome ?? 'granted') === 'granted';
   return allowed ? text.noServer : `${text.noServer} ${text.localNetwork}`;
 }
