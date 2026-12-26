@@ -4,6 +4,7 @@ import { Cattr } from './cattr.js';
 import { ComputerUse } from './computer.js';
 import { $, browser, hasMouse, text, when, write } from './dom.js';
 import { taskList } from './list.js';
+import { windowLock } from './lock.js';
 import { newTaskForm } from './new-task.js';
 import { showNotices } from './notices.js';
 import { Presence } from './presence.js';
@@ -24,8 +25,7 @@ const SEVERAL = 'https://github.com/sergiocabral/App.CattrTimer#several-tasks-at
 /** The screen with the tasks. `leave` goes back to the sign-in with a message, and `reopen` starts the page again. */
 export async function openTimer({ session, store, version, leave, reopen }) {
   const cattr = new Cattr(session);
-  const name = `cattr-timer:${session.server}|${session.user.id}`;
-  const lock = navigator.locks && ((job) => navigator.locks.request(name, job));
+  const lock = windowLock(`cattr-timer:${session.server}|${session.user.id}`, store);
   const tracker = new Tracker({ cattr, store, lock });
   const beeper = new Beeper();
   const presence = new Presence({

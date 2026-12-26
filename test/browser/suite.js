@@ -128,13 +128,7 @@ export function suite(engine) {
 
     test('a page with https explains why a server without it does not answer', async (t) => {
       const { device } = await setup(t);
-      const { page } = await device(DESKTOP, async (page) => {
-        await page.route(/^https?:..(?!127)/, async (route) => {
-          const { hostname, pathname } = new URL(route.request().url());
-          if (hostname !== 'timer.example.org') return route.abort();
-          await route.fulfill({ response: await route.fetch({ url: address + pathname.slice(1) }) });
-        });
-      });
+      const { page } = await device(DESKTOP, (page) => elsewhere(page, { 'timer.example.org': address }));
       await page.goto('https://timer.example.org/');
       for (const [server, words] of [
         ['http://cattr.example.org', 'This page uses https'],
@@ -144,6 +138,32 @@ export function suite(engine) {
         await enter(page, { address: server });
         await page.locator('#sign-in .error').filter({ hasText: words }).waitFor();
       }
+    });
+
+    test('without https, two windows do each click once too', async (t) => {
+      const { cattr, device } = await setup(t);
+      const places = { 'timer.example.org': address, 'cattr.example.org': `${cattr.address}/` };
+      const { page, open } = await device(DESKTOP, (page) => elsewhere(page, places));
+      await page.goto('http://timer.example.org/');
+      assert.equal(await page.evaluate(() => navigator.locks), undefined, 'the browser does not help here');
+      await signIn(page, { address: 'http://cattr.example.org' });
+      const other = await open();
+      await other.goto('http://timer.example.org/');
+      await ready(other);
+      await Promise.all([
+        time(page, 'Read the server logs').click(),
+        time(other, 'Fix the mobile menu').click(),
+      ]);
+      for (const window of [page, other]) {
+        await window.locator('#count').filter({ hasText: '2 tasks running' }).waitFor();
+      }
+      await page.waitForFunction(() => document.querySelector('#total').textContent >= '00:00:06');
+      await other.click('#stop-all');
+      await page.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
+      await settled(other);
+      const tasks = cattr.history(0).map(([task]) => task);
+      assert.deepEqual(tasks.sort(), [3, 5]);
+      assert.equal(cattr.records.length, 4, 'one mark and one record of each');
     });
 
     test('tasks run together, and the colors and the bottom button follow', async (t) => {
@@ -937,6 +957,16 @@ async function signIn(page, cattr) {
   await enter(page, cattr);
   await ready(page);
 }
+
+/** Other addresses that end up in these ones. The others do not answer. */
+const elsewhere = (page, places) =>
+  page.route(/^https?:..(?!127)/, async (route) => {
+    const { hostname, pathname, search } = new URL(route.request().url());
+    if (!places[hostname]) return route.abort();
+    await route.fulfill({
+      response: await route.fetch({ url: places[hostname] + pathname.slice(1) + search }),
+    });
+  });
 
 /** The browser joins the movements of the same frame in one. */
 async function moveMouse(page) {
