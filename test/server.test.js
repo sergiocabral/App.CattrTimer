@@ -52,8 +52,15 @@ test('the browser runs only what comes from the app and always checks for a new 
   assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
   assert.equal(response.headers.get('cache-control'), 'no-cache');
   assert.match(response.headers.get('content-security-policy'), /default-src 'none'; script-src 'self';/);
-  const again = await fetch(url, { headers: { 'if-none-match': response.headers.get('etag') } });
-  assert.equal(again.status, 304);
+  const etag = response.headers.get('etag');
+  for (const [known, status] of [
+    [etag, 304],
+    [`W/${etag}`, 304],
+    [`"another", ${etag}`, 304],
+    ['"another"', 200],
+  ]) {
+    assert.equal((await fetch(url, { headers: { 'if-none-match': known } })).status, status, known);
+  }
 });
 
 test('the configuration has the version and the suggested server', async (t) => {
@@ -90,8 +97,13 @@ test('it starts at the chosen port, suggests the server and says when the port i
   const taken = start({ PORT: String(port) });
   const [code] = await once(taken, 'close');
   assert.deepEqual([code, taken.output.trim()], [1, `Port ${port} is in use. Choose another one in PORT.`]);
+  const wrong = start({ PORT: 'http' });
+  assert.deepEqual(
+    [(await once(wrong, 'close'))[0], wrong.output.trim()],
+    [1, 'PORT takes a number, such as 8080.'],
+  );
 
   const app = start({ PORT: '0', CATTR_URL: 'https://cattr.example.org' });
   await once(app.stdout, 'data');
-  assert.match(app.output, /^Cattr Timer is at http:\/\/localhost:\d+/);
+  assert.match(app.output, /^Cattr Timer is at http:\/\/localhost:[1-9]\d+/);
 });

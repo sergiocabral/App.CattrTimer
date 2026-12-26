@@ -57,7 +57,8 @@ export function createApp({ cattr } = {}) {
     if (!['GET', 'HEAD'].includes(request.method))
       return response.writeHead(405, { allow: 'GET, HEAD' }).end();
     if (!file) return response.writeHead(404, { 'content-type': 'text/plain' }).end('Not found\n');
-    if (request.headers['if-none-match'] === file.headers.etag)
+    // A proxy that compresses the files sends the tag back in another form.
+    if (request.headers['if-none-match']?.includes(file.headers.etag))
       return response.writeHead(304, file.headers).end();
     response.writeHead(200, { ...file.headers, 'content-length': file.body.length });
     response.end(request.method === 'HEAD' ? undefined : file.body);
