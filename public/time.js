@@ -10,16 +10,19 @@ export function startOfDay(time, daysLater = 0) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + daysLater).getTime();
 }
 
-/** Splits a stretch at midnight: Cattr only adds to a day the records that fit entirely in it. */
+/** Splits a stretch at midnight: Cattr only adds to a day the records that fit entirely in it. The last day comes first. */
 export function splitByDay(from, to) {
   const pieces = [];
   for (let start = from; start < to; start = startOfDay(start, 1)) {
-    pieces.push({ from: start, to: Math.min(to, startOfDay(start, 1) - SECOND) });
+    pieces.unshift({ from: start, to: Math.min(to, startOfDay(start, 1) - SECOND) });
   }
   return pieces.filter((piece) => piece.from < piece.to);
 }
 
-/** What is left of a stretch without the taken ones. As in Cattr, the first and the last second are part of it. */
+/**
+ * What is left of a stretch without the taken ones, from the last piece to the first. As in Cattr, the first and the
+ * last second are part of it.
+ */
 export function subtract({ from, to }, taken) {
   const free = [];
   let start = from;
@@ -29,7 +32,7 @@ export function subtract({ from, to }, taken) {
     start = record.to + SECOND;
   }
   free.push({ from: start, to });
-  return free.filter((piece) => piece.from < piece.to);
+  return free.filter((piece) => piece.from < piece.to).reverse();
 }
 
 /** Seconds as 01:32:28. */

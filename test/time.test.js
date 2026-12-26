@@ -10,9 +10,9 @@ test('a stretch inside one day stays whole', () => {
 
 test('a stretch is cut at every midnight', () => {
   assert.deepEqual(splitByDay(at(12, 23, 30), at(14, 0, 20)), [
-    { from: at(12, 23, 30), to: at(12, 23, 59, 59) },
-    { from: at(13, 0), to: at(13, 23, 59, 59) },
     { from: at(14, 0), to: at(14, 0, 20) },
+    { from: at(13, 0), to: at(13, 23, 59, 59) },
+    { from: at(12, 23, 30), to: at(12, 23, 59, 59) },
   ]);
 });
 
@@ -41,14 +41,14 @@ test('what is taken leaves the rest free, and both ends count', () => {
   assert.deepEqual(subtract(whole, taken([-5000, 200_000])), []);
   assert.deepEqual(subtract(whole, taken([200_000, 300_000])), [whole]);
   assert.deepEqual(subtract(whole, taken([60_000, 70_000], [10_000, 20_000], [15_000, 30_000])), [
-    { from: 0, to: 9000 },
-    { from: 31_000, to: 59_000 },
     { from: 71_000, to: 100_000 },
+    { from: 31_000, to: 59_000 },
+    { from: 0, to: 9000 },
   ]);
   // A long record followed by a short one inside it.
   assert.deepEqual(subtract(whole, taken([10_000, 80_000], [20_000, 30_000])), [
-    { from: 0, to: 9000 },
     { from: 81_000, to: 100_000 },
+    { from: 0, to: 9000 },
   ]);
 });
 

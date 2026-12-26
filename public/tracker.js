@@ -226,12 +226,13 @@ export class Tracker extends EventTarget {
     // What was delivered until now is in this reading. What another window delivers meanwhile waits for the next one.
     const delivered = this.#store.list('outbox').filter(([, { sent }]) => sent);
     const own = this.#store.list('own');
+    const found = await this.#cattr.marks();
     const [marks, totals] = await Promise.all([
-      this.#cattr.marks(),
+      this.#goingOn(found),
       this.#cattr.totals(day, startOfDay(day, 1) - SECOND),
     ]);
     // The second of each mark is not work.
-    for (const { taskId, from } of marks) if (from >= day) totals.set(taskId, totals.get(taskId) - 1);
+    for (const { taskId, from } of found) if (from >= day) totals.set(taskId, totals.get(taskId) - 1);
     // A reading that began later, in another window, knows of clicks that this one may have missed.
     const later = this.#reading.at > at && this.#reading.at <= this.#now();
     const seconds = [...totals].filter(([, time]) => time > 0);
@@ -242,6 +243,25 @@ export class Tracker extends EventTarget {
     for (const [key] of own) if (!marks.some(({ id }) => key === `own.${id}`)) this.#store.set(key);
     await this.#nameOthers(seconds.map(([taskId]) => taskId));
     if (failure) throw failure;
+  }
+
+  /** The marks of what is running. */
+  async #marks() {
+    return this.#goingOn(await this.#cattr.marks());
+  }
+
+  /**
+   * Leaves out the marks whose run already has its record. A stop stores it first, and the device may go to sleep
+   * before it removes the mark: the others would count the time twice. The first one to notice removes it.
+   */
+  async #goingOn(marks) {
+    if (!marks.length) return marks;
+    const starts = marks.map(({ startedAt }) => startedAt);
+    const records = await this.#cattr.records(Math.min(...starts), Math.max(...starts));
+    const isOver = ({ taskId, startedAt }) =>
+      records.some((record) => record.taskId === taskId && record.from === startedAt);
+    for (const { id } of marks.filter(isOver)) await this.#cattr.remove(id).catch(() => {});
+    return marks.filter((mark) => !isOver(mark));
   }
 
   /** Finds out what the tasks with time today that are not in the list are called. */
@@ -266,7 +286,7 @@ export class Tracker extends EventTarget {
    * and the failure is returned. What happens to each click is stored right away: this window may close at any moment.
    */
   async #send() {
-    let marks = await this.#cattr.marks();
+    let marks = await this.#marks();
     // Another window may have sent them while this one waited. What it wrote takes a moment to show up here.
     const clicks = this.#clicks;
     const stuck = new Set();
@@ -284,7 +304,7 @@ export class Tracker extends EventTarget {
         if (!click.failed) throw error;
         failure = error;
         stuck.add(click.taskId);
-        marks = await this.#cattr.marks();
+        marks = await this.#marks();
       }
     }
     return failure;
@@ -301,13 +321,13 @@ export class Tracker extends EventTarget {
       if (error.kind === 'failed' && tries > 1) {
         // Cattr fails when two devices write at the same moment.
         await new Promise((resolve) => setTimeout(resolve, 200 + 400 * Math.random()));
-        return this.#deliver(click, await this.#cattr.marks(), tries - 1);
+        return this.#deliver(click, await this.#marks(), tries - 1);
       }
       if (error.kind !== 'refused') throw error;
       const { type, taskId } = click;
       const { code, reason } = error;
       this.#tell({ type: 'refused', click: type, taskId, code, reason });
-      return this.#cattr.marks();
+      return this.#marks();
     }
   }
 
@@ -373,7 +393,7 @@ export class Tracker extends EventTarget {
    * click that is being delivered, which the next clicks of this browser may end sooner, at `until`.
    */
   async #leaveOne(mine, until) {
-    const marks = await this.#cattr.marks(); // With what another device may have started at the same moment.
+    const marks = await this.#marks(); // With what another device may have started at the same moment.
     const order = (mark) => this.#clickOf(mark) ?? mark.startedAt;
     marks.sort((a, b) => order(a) - order(b) || (a.id === mine.id) - (b.id === mine.id));
     const ended = marks.filter(({ taskId }) => taskId !== marks.at(-1).taskId);
@@ -398,7 +418,10 @@ export class Tracker extends EventTarget {
     return marks.filter((mark) => !ended.includes(mark));
   }
 
-  /** Changes a mark for the records of its time, which is none if the end is not after the start. */
+  /**
+   * Changes a mark for the records of its time, which is none if the end is not after the start. The one that begins
+   * with the run is the last to go: it tells the other devices that nothing is missing.
+   */
   async #end({ id, taskId, startedAt }, at) {
     for (const piece of splitByDay(startedAt, at)) await this.#record(taskId, piece);
     await this.#cattr.remove(id);

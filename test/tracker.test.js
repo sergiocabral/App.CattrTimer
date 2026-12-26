@@ -82,7 +82,7 @@ test('many clicks at once take few requests', async (t) => {
   cattr.requests.length = 0;
   await browser.tracker.stop(browser.running);
   assert.equal(cattr.history(clock.zero).length, 5);
-  assert.ok(cattr.requests.length <= 18, `stopping five took ${cattr.requests.length} requests`);
+  assert.ok(cattr.requests.length <= 20, `stopping five took ${cattr.requests.length} requests`);
 });
 
 for (const simultaneous of [true, false]) {
@@ -119,8 +119,8 @@ test('the hours of a task that crosses midnight go to each day', async (t) => {
   assert.equal(browser.seconds(1), 600, 'the screen shows the time of today');
   await browser.tracker.stop([1]);
   assert.deepEqual(cattr.history(clock.zero), [
-    [1, 0, 599],
     [1, 600, 1200],
+    [1, 0, 599],
   ]);
   assert.equal(browser.seconds(1), 600);
 });
@@ -233,6 +233,56 @@ test('two devices that stop the same task do not count twice', async (t) => {
   clock.pass(60);
   await Promise.all([browser.tracker.stop([1]), phone.tracker.stop([1])]);
   assert.deepEqual(cattr.history(clock.zero), [[1, 0, 60]]);
+});
+
+for (const simultaneous of [true, false]) {
+  const kind = simultaneous ? 'several' : 'one';
+  test(`a stop cut short halfway is finished by another device (${kind} at a time)`, async (t) => {
+    const { cattr, clock, browser } = await setup(t, { simultaneous });
+    const phone = await device(cattr, clock);
+    await browser.tracker.start(1);
+    clock.pass(3600);
+    // The computer goes to sleep with the hours stored and the mark still there.
+    cattr.trouble = (path) => (path === 'time-intervals/remove' ? 'drop' : undefined);
+    await browser.tracker.stop([1]);
+    cattr.trouble = () => undefined;
+    clock.pass(600);
+    await phone.tracker.sync();
+    assert.deepEqual([phone.running, phone.seconds(1)], [[], 3600], 'the hours do not count twice');
+    await phone.tracker.start(1);
+    clock.pass(60);
+    await phone.tracker.sync();
+    assert.deepEqual([phone.running, phone.seconds(1)], [[1], 3660], 'it starts again');
+    await browser.tracker.sync();
+    assert.deepEqual([browser.running, browser.seconds(1)], [[1], 3660], 'the old stop does not end it');
+    await phone.tracker.stop([1]);
+    assert.deepEqual(cattr.history(clock.zero), [
+      [1, 0, 3600],
+      [1, 4200, 4260],
+    ]);
+  });
+}
+
+test('a stop cut short between two days loses none of them', async (t) => {
+  const { cattr, clock, browser } = await setup(t, {}, new Clock(23, 50));
+  const phone = await device(cattr, clock);
+  await browser.tracker.start(1);
+  clock.pass(20 * 60);
+  let stored = 0;
+  cattr.trouble = (path) => (path === 'time-intervals/create' && stored++ ? 'drop' : undefined);
+  await browser.tracker.stop([1]);
+  cattr.trouble = () => undefined;
+  await phone.tracker.sync();
+  await browser.tracker.sync();
+  assert.deepEqual(
+    cattr.history(clock.zero).toSorted((a, b) => a[1] - b[1]),
+    [
+      [1, 0, 599],
+      [1, 600, 1200],
+    ],
+  );
+  await phone.tracker.sync();
+  assert.deepEqual([phone.running, phone.seconds(1)], [[], 600]);
 });
 
 for (const later of [0, 30]) {
@@ -413,8 +463,8 @@ test('the time that another task already has is told to the person', async (t) =
   await browser.tracker.stop([1]);
   assert.deepEqual(cattr.history(clock.zero), [
     [3, 60, 120],
-    [1, 0, 59],
     [1, 121, 300],
+    [1, 0, 59],
   ]);
   assert.deepEqual(browser.notices, [{ type: 'overlap', taskId: 1, from: at(60), to: at(120) }]);
 });
@@ -428,8 +478,8 @@ test('hours of the same task from another program are not counted twice', async 
   clock.pass(300);
   await browser.tracker.stop([1]);
   assert.deepEqual(cattr.history(clock.zero).slice(2), [
-    [1, 0, 59],
     [1, 121, 300],
+    [1, 0, 59],
   ]);
   assert.deepEqual(browser.notices, []);
 });
