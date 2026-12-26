@@ -1,3 +1,4 @@
 import { suite } from './suite.js';
 
-suite('webkit');
+// The WebKit that Playwright builds for Windows has no sound, unlike any Safari.
+if (process.platform !== 'win32') suite('webkit');

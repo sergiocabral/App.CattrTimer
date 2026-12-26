@@ -101,7 +101,7 @@ npx playwright install
 npm run test:browser
 ```
 
-`verify` checks the format and runs the tests against a small Cattr that lives in memory. `test:browser` runs the whole app in Chromium, Firefox and WebKit. The code of the browser is in `public/`, without dependencies or build step, and `src/` delivers it.
+`verify` checks the format and runs the tests against a small Cattr that lives in memory. `test:browser` runs the whole app in Chromium, Firefox and, outside Windows, WebKit. The code of the browser is in `public/`, without dependencies or build step, and `src/` delivers it.
 
 To check that the small Cattr behaves like a real one, run the contract tests against a server made for tests. They create records and remove them at the end.
 

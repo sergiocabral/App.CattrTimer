@@ -271,8 +271,7 @@ export function suite(engine) {
       await page.waitForTimeout(2500);
       assert.equal(await alert.isVisible(), true);
       assert.match(await page.title(), /^01:5\d · Are you there\?$/);
-      await page.mouse.move(200, 300);
-      await page.mouse.move(210, 310);
+      await moveMouse(page);
       await alert.waitFor({ state: 'hidden' });
       await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
     });
@@ -370,8 +369,7 @@ export function suite(engine) {
       await page.waitForTimeout(1500);
       const tones = await Promise.all([page, other].map((window) => window.evaluate(() => window.tones)));
       assert.deepEqual(tones.sort(), [0, 4]);
-      await other.mouse.move(100, 100);
-      await other.mouse.move(120, 120);
+      await moveMouse(other);
       for (const window of [page, other]) await window.locator('#alert').waitFor({ state: 'hidden' });
     });
 
@@ -405,8 +403,8 @@ export function suite(engine) {
         await whole.send('Browser.grantPermissions', { permissions, browserContextId });
         use = (active) =>
           session.send('Emulation.setIdleOverride', { isUserActive: active, isScreenUnlocked: true });
-        await use(true);
       });
+      await use(true);
       await time(page, 'Read the server logs').click();
       const alert = page.locator('#alert');
       // A single jump would look like a computer that was asleep.
@@ -457,6 +455,14 @@ async function signIn(page, cattr) {
   await page.fill('[name=password]', 'secret');
   await page.click('#sign-in button');
   await page.locator('#tasks li').first().waitFor();
+}
+
+/** The browser joins the movements of the same frame in one. */
+async function moveMouse(page) {
+  for (const place of [200, 220, 240]) {
+    await page.mouse.move(place, place);
+    await page.waitForTimeout(100);
+  }
 }
 
 /** Waits until every click has reached Cattr. */
