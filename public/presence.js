@@ -1,3 +1,4 @@
+import { BEEPS } from './beeper.js';
 import { MINUTE, SECOND, toSecond } from './time.js';
 
 /** From the first beep to the stop. The beeps themselves are in beeper.js. */
@@ -6,6 +7,9 @@ export const COUNTDOWN = 2 * MINUTE;
 /** How long a window without sound waits for one that has it. */
 const COURTESY = 3 * SECOND;
 const PRECISION = 5 * SECOND;
+
+/** How much of the line of the wait belongs to the countdown, whatever the minutes are, for it to be always seen. */
+const SHARE = 1 / 4;
 
 /**
  * Checks that the person is still there. Without a sign for some minutes, it beeps for two more and then stops the
@@ -46,6 +50,24 @@ export class Presence {
     return this.#store.get('alarm') && this.#deadline();
   }
 
+  /**
+   * How long the person still has, for the line that shows it. `left` goes from 1, at a sign, to 0, when the tasks
+   * stop, and its last quarter is the countdown. `beeps` tells how many warnings have gone. With nothing to look
+   * after, there is nothing to show.
+   */
+  get wait() {
+    if (!this.watched().length) return undefined;
+    const left = this.#deadline() - this.#now();
+    const quiet = this.settings.minutes * MINUTE;
+    const share =
+      left > COUNTDOWN ? SHARE + ((1 - SHARE) * (left - COUNTDOWN)) / quiet : (SHARE * left) / COUNTDOWN;
+    const gone = (COUNTDOWN - left) / SECOND;
+    return {
+      left: Math.min(1, Math.max(0, share)),
+      beeps: BEEPS.filter(({ at }) => gone >= at).length,
+    };
+  }
+
   /** When the tasks would have stopped, if the beeps had played. */
   get question() {
     return this.#store.get('question');
@@ -71,7 +93,8 @@ export class Presence {
     if (this.watched().length && this.#now() > this.#deadline() + 2 * SECOND) this.#ask();
     const alarm = this.#store.get('alarm');
     if (alarm) this.#silence();
-    this.#see(alarm ? 0 : PRECISION);
+    // With few minutes, a coarse time would be seen in the line of the wait, which would not go back to the start.
+    this.#see(alarm ? 0 : Math.min(PRECISION, (this.settings.minutes * MINUTE) / 120));
   }
 
   /** The browser noticed that the person left some time ago. */

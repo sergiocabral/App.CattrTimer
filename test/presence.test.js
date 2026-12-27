@@ -91,6 +91,67 @@ test('the warnings get closer and play the same soft note once more each time', 
   assert.ok(NOTE.volume <= 0.25, 'never loud');
 });
 
+test('the line of the wait is full at a sign, and the countdown is its last quarter', () => {
+  const room = setup();
+  assert.deepEqual(room.presence.wait, { left: 1, beeps: 0 });
+  room.pass(300);
+  assert.deepEqual(room.presence.wait, { left: 0.625, beeps: 0 });
+  room.pass(299);
+  assert.equal(room.presence.wait.beeps, 0);
+  room.pass(1);
+  assert.deepEqual(room.presence.wait, { left: 0.25, beeps: 1 });
+  room.pass(60);
+  assert.deepEqual(room.presence.wait, { left: 0.125, beeps: 2 });
+  room.pass(30);
+  assert.deepEqual(room.presence.wait, { left: 0.0625, beeps: 3 });
+  room.pass(20);
+  assert.equal(room.presence.wait.beeps, 4);
+  assert.ok(room.presence.wait.left > 0 && room.presence.wait.left < 0.03);
+  room.presence.sign();
+  assert.deepEqual(room.presence.wait, { left: 1, beeps: 0 });
+  room.pass(720);
+  assert.equal(room.presence.wait, undefined, 'the tasks stopped');
+});
+
+test('the countdown takes the same part of the line of the wait with other minutes', () => {
+  for (const minutes of [1, 30, 240]) {
+    const room = setup();
+    room.presence.settings = { on: true, minutes };
+    room.pass(minutes * 30);
+    assert.deepEqual(room.presence.wait, { left: 0.625, beeps: 0 }, String(minutes));
+    room.pass(minutes * 30);
+    assert.deepEqual(room.presence.wait, { left: 0.25, beeps: 1 }, String(minutes));
+  }
+});
+
+test('with few minutes, every sign takes the line of the wait back to the start', () => {
+  const room = setup();
+  room.presence.settings = { on: true, minutes: 1 };
+  for (let second = 0; second < 90; second += 1) {
+    room.pass(1);
+    room.presence.sign();
+    assert.ok(room.presence.wait.left > 0.99);
+  }
+  assert.equal(room.beeping, 0);
+});
+
+test('there is no line of the wait with nothing to look after', () => {
+  assert.equal(setup({ tasks: [] }).presence.wait, undefined);
+  const room = setup();
+  room.presence.settings = { on: false, minutes: 10 };
+  assert.equal(room.presence.wait, undefined);
+});
+
+test('the line of the wait is empty while the question of an absence waits', () => {
+  const room = setup();
+  room.beeper.asleep = true;
+  room.pass(900);
+  assert.notEqual(room.presence.question, undefined);
+  assert.equal(room.presence.wait.left, 0);
+  room.presence.answer(false);
+  assert.deepEqual(room.presence.wait, { left: 1, beeps: 0 });
+});
+
 for (const second of [1, 59, 95, 119, 121]) {
   test(`a sign ${second} seconds after the first beep cancels everything`, () => {
     const room = setup();

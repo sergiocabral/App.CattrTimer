@@ -99,6 +99,17 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     $('#stop-all').ariaDisabled = String(!running.size); // And not disabled, which would take the focus away.
   }
 
+  /** The line over the bottom bar: how long the person has until the check stops the tasks. */
+  function showWait() {
+    const wait = ready ? presence.wait : undefined;
+    const line = $('#wait');
+    const beeps = String(wait?.beeps ?? 0);
+    const root = document.documentElement;
+    if (root.dataset.beeps !== beeps) root.dataset.beeps = beeps;
+    line.hidden = !wait;
+    if (wait) line.firstElementChild.style.transform = `scaleX(${wait.left.toFixed(4)})`;
+  }
+
   function showCount(count, news) {
     document.title = news || `${count ? `(${count}) ` : ''}Cattr Timer`;
     // The number over the icon of the installed app.
@@ -176,6 +187,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     if (document.hidden) return;
     list.show(state, Boolean(store.get('tasks')));
     showFooter(state);
+    showWait();
     showNotices(notices(state), show);
   }
 

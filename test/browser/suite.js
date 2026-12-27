@@ -1128,6 +1128,77 @@ export function suite(engine) {
       }
       t.diagnostic(`${Math.round(first.frequency)} Hz, peak ${first.peak.toFixed(3)}`);
     });
+
+    test('a line over the bottom bar shows how long is left, and a sign fills it again', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      const line = page.locator('#wait');
+      const left = () => line.locator('i').evaluate((bar) => Number(bar.style.transform.slice(7, -1)));
+      const between = (low, high) =>
+        page.waitForFunction(
+          ([low, high]) => {
+            const size = Number(document.querySelector('#wait i').style.transform.slice(7, -1));
+            return size > low && size <= high;
+          },
+          [low, high],
+        );
+      const stage = (beeps) => page.locator(`html[data-beeps="${beeps}"]`).waitFor();
+      const colors = () =>
+        page.evaluate(() => [
+          getComputedStyle(document.querySelector('#wait i')).backgroundColor,
+          getComputedStyle(document.querySelector('#alert')).borderTopColor,
+        ]);
+      assert.equal(await line.isVisible(), false, 'nothing is running');
+      await time(page, 'Read the server logs').click();
+      await line.waitFor();
+      assert.ok((await left()) > 0.98);
+      const [green] = await colors();
+      await page.clock.fastForward(5 * MINUTE);
+      await between(0.6, 0.63);
+      await stage(0);
+      await page.clock.fastForward(5 * MINUTE);
+      await page.locator('#alert').getByText('Are you there?').waitFor();
+      await between(0.23, 0.25);
+      await stage(1);
+      const [amber, border] = await colors();
+      assert.notEqual(amber, green);
+      assert.equal(border, amber, 'the countdown has the color of the line');
+      await page.clock.fastForward(MINUTE);
+      await between(0.1, 0.125);
+      await stage(2);
+      const [orange] = await colors();
+      await page.clock.fastForward(MINUTE / 2);
+      await stage(3);
+      const [red] = await colors();
+      assert.equal(new Set([green, amber, orange, red]).size, 4, 'each stage has its own color');
+      await moveMouse(page);
+      await page.locator('#alert').waitFor({ state: 'hidden' });
+      await between(0.98, 1);
+      await stage(0);
+      assert.deepEqual(await colors().then(([bar]) => bar), green);
+      await time(page, 'Read the server logs').click();
+      await line.waitFor({ state: 'hidden' });
+    });
+
+    test('there is no line of the wait in a phone, or with the check turned off', async (t) => {
+      const { signedIn } = await setup(t);
+      const phone = await signedIn(PHONE);
+      await time(phone.page, 'Read the server logs').click();
+      await phone.page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
+      const { page } = await signedIn(DESKTOP);
+      await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
+      await time(page, 'Fix the mobile menu').click();
+      await page.locator('#wait').waitFor();
+      assert.equal(await phone.page.locator('#wait').isVisible(), false);
+      await page.click('#open-settings');
+      await page.getByLabel('Check that I am here').uncheck();
+      await page.click('#close-settings');
+      await page.locator('#wait').waitFor({ state: 'hidden' });
+      await page.click('#open-settings');
+      await page.getByLabel('Check that I am here').check();
+      await page.click('#close-settings');
+      await page.locator('#wait').waitFor();
+    });
   });
 }
 

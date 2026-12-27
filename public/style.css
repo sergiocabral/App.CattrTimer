@@ -21,6 +21,8 @@
   --red-text: #b92d28;
   --amber: #805300;
   --amber-pale: #fff4d6;
+  --wait-amber: #c27c00;
+  --wait-orange: #d2560a;
   --shadow: 0 1px 3px rgb(20 30 50 / 8%), 0 16px 48px rgb(20 30 50 / 12%);
 }
 
@@ -43,7 +45,23 @@
   --red-text: #ff9d97;
   --amber: #f3c766;
   --amber-pale: #2e2613;
+  --wait-amber: #f0a818;
+  --wait-orange: #f5822a;
   --shadow: 0 1px 3px rgb(0 0 0 / 40%), 0 16px 48px rgb(0 0 0 / 50%);
+}
+
+/* The warnings of the presence check that have gone: the line of the wait and the countdown take their color. */
+:root[data-beeps='1'] {
+  --wait: var(--wait-amber);
+}
+
+:root[data-beeps='2'] {
+  --wait: var(--wait-orange);
+}
+
+:root[data-beeps='3'],
+:root[data-beeps='4'] {
+  --wait: var(--red);
 }
 
 * {
@@ -660,6 +678,7 @@ noscript,
 }
 
 footer {
+  position: relative;
   display: flex;
   flex: none;
   gap: 12px;
@@ -668,6 +687,24 @@ footer {
   padding-bottom: max(11px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
   background: var(--raised);
+}
+
+/* The line of the wait: it shrinks until the presence check stops the tasks, and a sign of the person fills it. */
+#wait {
+  position: absolute;
+  inset: -2px 0 auto;
+  height: 3px;
+  pointer-events: none;
+}
+
+#wait i {
+  display: block;
+  height: 100%;
+  background: var(--wait, var(--green));
+  transform-origin: left;
+  transition:
+    transform 0.25s ease-out,
+    background-color 0.4s;
 }
 
 footer div {
@@ -943,7 +980,7 @@ dialog form {
 }
 
 .countdown {
-  border-top: 6px solid #f0a818;
+  border-top: 6px solid var(--wait, var(--wait-amber));
 }
 
 /* Small windows and phones: what opens takes it all, as in an app. */
@@ -1067,7 +1104,8 @@ dialog form {
 @media (forced-colors: active) {
   .time::before,
   .running::before,
-  .project i {
+  .project i,
+  #wait i {
     background: CanvasText;
   }
 
