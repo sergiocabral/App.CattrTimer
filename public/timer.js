@@ -1,21 +1,23 @@
 import { presenceAlert } from './alert.js';
 import { Beeper } from './beeper.js';
 import { Cattr } from './cattr.js';
+import { closedTasks } from './closed.js';
 import { ComputerUse } from './computer.js';
-import { $, browser, hasMouse, text, when, write } from './dom.js';
+import { $, browser, hasMouse, label, text, when, write } from './dom.js';
 import { taskList } from './list.js';
 import { windowLock } from './lock.js';
 import { newTaskForm } from './new-task.js';
 import { showNotices } from './notices.js';
 import { Presence } from './presence.js';
 import { settingsPage } from './settings.js';
+import { taskManager } from './tasks.js';
 import { MINUTE, SECOND, clock } from './time.js';
 import { Tracker } from './tracker.js';
 
 const PACE = 10 * SECOND;
 const HIDDEN_PACE = MINUTE;
 const TASKS_PACE = 5 * MINUTE;
-/** How long the button that undoes "Stop all" stays. */
+/** How long the button that undoes "Stop all" stays, and a message about a task that closed or opened. */
 const REGRET = 20 * SECOND;
 /** How long the sign-out waits for Cattr. Forgetting the access in this browser is what matters more. */
 const FAREWELL = 3 * SECOND;
@@ -47,6 +49,12 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   let loading;
   let stopped;
   let badge = 0;
+  /** The view on the screen: the `timer` or the `tasks`. */
+  let view = 'timer';
+  /** A message that goes away by itself. */
+  let said;
+  /** The tasks with a change on its way to Cattr. */
+  const busy = new Set();
 
   /** The tasks that this browser started, without the ones that Cattr refused to stop: there is a message for them. */
   function watched() {
@@ -61,19 +69,55 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     start: (taskId, from) => tracker.start(taskId, from),
     change: () => show(),
   });
+  const closed = closedTasks({ tracker, change: () => show() });
   const list = taskList({
     tracker,
     store,
     memory: small ? 'small-tab' : 'tab',
+    on: () => view === 'timer',
     change: () => show(),
     create: (words) => newTask.open(words),
+    closed,
+    busy,
+    reopen: (task) => reopenTask(task).then((opened) => opened && view === 'timer' && list.reveal(task.id)),
+    manage() {
+      manager.seeClosed();
+      setView('tasks');
+    },
+  });
+  const manager = taskManager({
+    tracker,
+    store,
+    closed,
+    busy,
+    on: () => view === 'tasks',
+    change: () => show(),
+    create: (words) => newTask.open(words),
+    edit: (task) => newTask.edit(task),
+    close: closeTask,
+    reopen: reopenTask,
+    refuse: () => tell(text.mayNotChange, [], true),
+    leave() {
+      setView('timer');
+      $('#swap').focus();
+    },
   });
   const newTask = newTaskForm({
     tracker,
     store,
-    done(id, start) {
+    done(id, start, reused) {
+      if (reused) {
+        closed.forget(id);
+        tell(text.reused(nameOf(id)));
+      }
       if (start) tracker.start(id);
-      list.reveal(id);
+      // Who only creates goes on looking after the tasks.
+      if (start || view === 'timer') startNow(id, false);
+      else show();
+    },
+    changed(task) {
+      if (task.closed) closed.add(task);
+      show();
     },
   });
   const settings = settingsPage({
@@ -122,6 +166,80 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     return `“${name}”${project ? ` (${project})` : ''}`;
   }
 
+  const named = ({ name, project }) => `“${name}”${project ? ` (${project})` : ''}`;
+
+  function tell(message, actions = [], problem = false) {
+    const forget = (action) => () => ((said = undefined), action());
+    said = {
+      until: Date.now() + REGRET,
+      notice: { message, actions: actions.map(([caption, action]) => [caption, forget(action)]), problem },
+    };
+    show();
+  }
+
+  function why(task, error) {
+    if (error.kind !== 'refused') return text.noAnswerFor(named(task));
+    const reason = {
+      'authorization.forbidden': text.mayNotChange,
+      'task-gone': text.taskGone,
+      'no-closed-status': text.noClosedStatus,
+      'no-open-status': text.noOpenStatus,
+    }[error.code];
+    return text.notChanged(named(task), reason ?? error.reason);
+  }
+
+  /** One change of a task at a time. Returns whether Cattr took it. */
+  async function act(task, job) {
+    if (busy.has(task.id)) return false;
+    if (task.locked) return (tell(text.mayNotChange, [], true), false);
+    busy.add(task.id);
+    show();
+    try {
+      await job();
+      return true;
+    } catch (error) {
+      if (error.kind !== 'denied') tell(why(task, error), [], true);
+      return false;
+    } finally {
+      busy.delete(task.id);
+      show();
+    }
+  }
+
+  function closeTask(task) {
+    return act(task, async () => {
+      const status = await tracker.close(task);
+      closed.add(task);
+      tell(text.closedNotice(named(task)), [[text.undo, () => reopenTask(task, status, true)]]);
+    });
+  }
+
+  function reopenTask(task, status, undo) {
+    return act(task, async () => {
+      await tracker.reopen(task, status);
+      closed.forget(task.id);
+      if (undo) said = undefined;
+      else tell(text.reopenedNotice(named(task)), [[text.startIt, () => startNow(task.id)]]);
+    });
+  }
+
+  /** Goes to the timer and shows a task there, running if asked. */
+  function startNow(id, start = true) {
+    if (start) tracker.start(id);
+    setView('timer');
+    list.reveal(id);
+  }
+
+  function setView(next) {
+    view = next;
+    $('#timer').dataset.view = view;
+    label($('#swap'), view === 'timer' ? text.toTasks : text.toTimer);
+    $('#view').scrollTop = 0;
+    if (view === 'tasks') manager.enter();
+    else list.rearrange();
+    show();
+  }
+
   function explain({ type, click, taskId, at, from, to, code, reason }) {
     if (type === 'overlap') return text.overlap(nameOf(taskId), when(from), when(to));
     if (type === 'deleted') return text.deleted(nameOf(taskId), when(at, 'short'));
@@ -140,10 +258,13 @@ export async function openTimer({ session, store, version, leave, reopen }) {
       return { key, message: explain(notice), actions, problem: true };
     });
     if (running.size) stopped = undefined; // The person went on to something else.
+    if (said && Date.now() >= said.until) said = undefined;
+    const passing = said ? [said.notice] : [];
     if (stopped && Date.now() < stopped.until) {
       const actions = [[text.startAgain, startAgain]];
-      return [...problems, { message: text.stoppedAll(stopped.tasks.length), actions }];
+      return [...problems, { message: text.stoppedAll(stopped.tasks.length), actions }, ...passing];
     }
+    if (said) return [...problems, ...passing];
     const tips = [];
     const remember = (key) => () => store.set(key, true);
     if (tracker.simultaneous === false && !store.get('knows-one')) {
@@ -185,7 +306,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     const state = tracker.state();
     showCount(state.running.size, showAlert(state.running));
     if (document.hidden) return;
-    list.show(state, Boolean(store.get('tasks')));
+    (view === 'timer' ? list : manager).show(state, Boolean(store.get('tasks')));
     showFooter(state);
     showWait();
     showNotices(notices(state), show);
@@ -193,6 +314,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
 
   function load() {
     synced = loaded = Date.now();
+    if (view === 'tasks') closed.again();
     $('#refresh-all').classList.add('busy');
     loading ??= tracker.load().finally(() => {
       loading = undefined;
@@ -240,7 +362,8 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   $('#sum').title = text.sum;
   $('#stop-all').onclick = stopAll;
   $('#refresh-all').onclick = load;
-  $('#open-new').onclick = () => newTask.open($('#search').value.trim());
+  $('#swap').onclick = () => setView(view === 'timer' ? 'tasks' : 'timer');
+  setView('timer');
   $('#open-settings').onclick = () => settings.open();
   $('#open-window').hidden = small || !hasMouse();
   $('#open-window').onclick = () => {

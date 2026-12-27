@@ -35,6 +35,20 @@ export function label(element, value) {
   element.setAttribute('aria-label', value);
 }
 
+/** The chosen tab of the view that is on the screen, where the keyboard goes when what it was on leaves. */
+export const tabNow = () =>
+  $("#timer[data-view='tasks'] #task-tabs input:checked") ?? $('#tabs input:checked');
+
+/**
+ * Where a key leads: the arrows go up and down through the search and the buttons of a `column` of the lists, and
+ * Enter in the search goes to the first one.
+ */
+export function placeAfter({ key, target }, search, lists, column) {
+  const places = [search, ...lists.flatMap((list) => [...list.querySelectorAll(column)])];
+  const step = { ArrowDown: 1, ArrowUp: -1, Enter: target === search && 1 }[key];
+  return step ? places[places.indexOf(target) + step] : undefined;
+}
+
 /** The buttons of a list of captions and actions. The first one stands out. */
 export function buttons(actions, after = () => {}) {
   return actions.map(([caption, action], index) => {

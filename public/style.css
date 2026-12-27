@@ -394,17 +394,17 @@ noscript,
   padding: 0 10px 0 6px;
 }
 
-#tabs {
+.tabs fieldset {
   display: flex;
 }
 
-#tabs label,
+.tabs fieldset label,
 .choice label {
   position: relative;
   cursor: pointer;
 }
 
-#tabs input,
+.tabs fieldset input,
 .choice input {
   position: absolute;
   inset: 0;
@@ -416,7 +416,7 @@ noscript,
   cursor: pointer;
 }
 
-#tabs label > span {
+.tabs fieldset label > span {
   display: block;
   padding: 11px 10px 9px;
   border-bottom: 2px solid transparent;
@@ -426,12 +426,12 @@ noscript,
   white-space: nowrap;
 }
 
-#tabs input:checked + span {
+.tabs fieldset input:checked + span {
   border-color: var(--blue-text);
   color: var(--text);
 }
 
-#tabs input:focus-visible + span,
+.tabs fieldset input:focus-visible + span,
 .choice input:focus-visible + span {
   border-radius: 6px;
   outline: 2px solid var(--blue-text);
@@ -451,14 +451,14 @@ noscript,
   text-align: center;
 }
 
-#tasks {
+.rows {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 /* The shape of the list, while the first answer does not come. */
-.loading #tasks {
+.loading .rows {
   flex: 1;
   background: linear-gradient(var(--raised) 16px, transparent 0) 16px 24px / 55% 65px repeat-y;
 }
@@ -468,7 +468,7 @@ noscript,
   visibility: hidden;
 }
 
-#tasks li {
+.rows li {
   position: relative;
   display: flex;
   gap: 4px;
@@ -478,7 +478,7 @@ noscript,
   border-bottom: 1px solid var(--line);
 }
 
-#tasks li > div {
+.rows li > div {
   flex: 1;
   min-width: 0;
 }
@@ -512,7 +512,7 @@ noscript,
   white-space: nowrap;
 }
 
-.project time:not(:empty)::before {
+.project :is(time, .state):not(:empty)::before {
   content: '· ';
 }
 
@@ -564,7 +564,8 @@ noscript,
   fill: currentColor;
 }
 
-.time {
+.time,
+.act {
   display: flex;
   flex: none;
   gap: 8px;
@@ -612,6 +613,156 @@ noscript,
   clip-path: polygon(0 8%, 100% 8%, 100% 92%, 0 92%);
 }
 
+.act {
+  gap: 6px;
+  font-variant-numeric: normal;
+}
+
+.act svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* A task that just closed stays where it was for a while, and says so. */
+.shut .name {
+  color: var(--soft);
+}
+
+/* What the person may not do, or what is on its way to Cattr. */
+.rows [aria-disabled='true'],
+.found [aria-disabled='true'] {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--soft);
+  cursor: default;
+  opacity: 0.7;
+}
+
+[aria-busy='true'] button,
+button[aria-busy='true'] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* A row that is one button, such as the one that creates a task. */
+.rows .offer {
+  min-height: 0;
+  padding: 0;
+}
+
+.offer button {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--blue-text);
+  font-weight: 500;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* The closed tasks that a search of the timer finds. */
+.found {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.found li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+}
+
+.found li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.found .project {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The two views: each one has its tabs and its list. */
+[data-view='timer'] :is(#task-tabs, .filter, #managed, #managed-empty),
+[data-view='tasks'] :is(#tabs, #tasks, #empty) {
+  display: none;
+}
+
+/* The switch between them shows where the person is. */
+.swap {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+  padding: 3px;
+  border-color: transparent;
+  border-radius: 21px;
+  background: var(--raised);
+  color: var(--soft);
+}
+
+.swap svg {
+  box-sizing: content-box;
+  padding: 7px 9px;
+  border-radius: 17px;
+}
+
+[data-view='timer'] .swap svg:first-child,
+[data-view='tasks'] .swap svg:last-child {
+  background: var(--blue);
+  color: #fff;
+}
+
+.filter {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 42px;
+  margin-left: auto;
+  color: var(--soft);
+}
+
+.filter svg {
+  position: absolute;
+  top: calc(50% - 9px);
+  left: 11px;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+
+.filter select {
+  min-width: 0;
+  min-height: 36px;
+  padding-left: 36px;
+  border-color: var(--line);
+  color: var(--soft);
+  font-size: 0.875rem;
+}
+
+.filter.chosen,
+.filter.chosen select {
+  border-color: var(--blue-line);
+  background-color: var(--blue-pale);
+  color: var(--blue-text);
+}
+
 /* The task that was just created. */
 .fresh {
   animation: fresh 2.5s;
@@ -624,7 +775,7 @@ noscript,
   }
 }
 
-#empty:not(:empty) {
+.empty:not(:empty) {
   display: grid;
   flex: 1;
   gap: 16px;
@@ -635,7 +786,7 @@ noscript,
   overflow-wrap: anywhere;
 }
 
-#empty .actions {
+.empty .actions {
   justify-content: center;
 }
 
@@ -769,7 +920,7 @@ footer div {
     filter: brightness(1.12);
   }
 
-  #tabs label:hover > span {
+  .tabs fieldset label:hover > span {
     color: var(--text);
   }
 
@@ -1004,16 +1155,18 @@ dialog form {
     padding: 0 6px 0 0;
   }
 
-  #tasks li {
+  .rows li {
     gap: 2px;
     padding-inline: 12px 10px;
   }
 
-  .star {
+  .star,
+  .edit {
     width: 34px;
   }
 
-  .time {
+  .time,
+  .act {
     gap: 6px;
     min-width: 98px;
     padding: 0 8px;
@@ -1025,7 +1178,51 @@ dialog form {
   }
 }
 
+/* Without room for the two sides, the switch shows where it leads, and the filter is only its icon. */
+@media (width < 22.5em) {
+  .swap {
+    width: 42px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+
+  [data-view] .swap svg {
+    padding: 0;
+    background: none;
+    color: inherit;
+  }
+
+  [data-view='timer'] .swap svg:first-child,
+  [data-view='tasks'] .swap svg:last-child {
+    display: none;
+  }
+
+  .filter {
+    flex: none;
+    width: 42px;
+  }
+
+  .filter select,
+  .filter.chosen select {
+    width: 42px;
+    padding: 0;
+    color: transparent;
+    background-image: none;
+  }
+
+  .filter.chosen svg {
+    color: var(--blue-text);
+  }
+
+  .act {
+    min-width: 0;
+  }
+}
+
 @media (width < 18.75em) {
+  .edit,
+  .act span,
   .star,
   footer p span {
     display: none;
@@ -1102,6 +1299,11 @@ dialog form {
 
 /* With the colors of the system, the borders tell what is a button and what is running. */
 @media (forced-colors: active) {
+  [data-view='timer'] .swap svg:first-child,
+  [data-view='tasks'] .swap svg:last-child {
+    outline: 2px solid Highlight;
+  }
+
   .time::before,
   .running::before,
   .project i,
@@ -1110,7 +1312,7 @@ dialog form {
   }
 
   .running .time,
-  #tabs input:checked + span,
+  .tabs fieldset input:checked + span,
   .choice input:checked + span {
     border: 2px solid Highlight;
   }

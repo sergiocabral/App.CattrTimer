@@ -1,4 +1,4 @@
-import { $, buttons } from './dom.js';
+import { $, buttons, tabNow } from './dom.js';
 
 /**
  * Shows the messages over the bottom bar. Each one has the `actions` as pairs of a caption and what it does. It may
@@ -23,5 +23,5 @@ export function showNotices(notices, after) {
     }),
   );
   // The button that was pressed left with its message.
-  if (focused) ($('button', place) ?? $('#tabs input:checked')).focus();
+  if (focused) ($('button', place) ?? tabNow()).focus();
 }

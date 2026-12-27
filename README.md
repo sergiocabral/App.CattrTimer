@@ -22,7 +22,7 @@ Open [http://localhost:3000](http://localhost:3000) and sign in with the address
 - Click on the time of a task to start it, and again to stop it. The others go on.
 - The button at the bottom stops them all, and for 20 seconds one click starts them again.
 - The tabs show all the tasks, the ones with time today or only what is running. The search looks in all of them.
-- The plus button creates a task in one of your projects.
+- The switch beside the search, with a clock and a list, leads to the view of the tasks: there you close, reopen, edit and create them. It leads back too, and so does `Esc`.
 - The star keeps a task at the top of the list.
 - The button with the arrow opens the app in a small window. Chrome and Edge can also install it.
 - The settings have a light and a dark theme, and English and Portuguese.
@@ -57,11 +57,23 @@ To run several, whoever manages the server has to change one validation rule. In
 
 **From then on, never run `php artisan cattr:intervals:dedupe`.** It deletes the records of a person that have the same start and the same end, even if they belong to different tasks.
 
-## Creating tasks
+## Looking after the tasks
 
-The app creates tasks in the projects that already exist in Cattr. They are open and belong to you, and Cattr decides in which projects you may do it. If you already have an open task with the same name in the project, the app uses that one.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/tasks-dark.png">
+  <img src="./docs/tasks.png" width="440" alt="The view of the tasks: the tabs Open and Closed, a filter by project, and a pencil and a button Close in each task">
+</picture>
 
-To create a project, or to change, close or share a task, use the Cattr panel.
+The view of the tasks has the open ones and the closed ones, the last one to change first, with a filter by project. The search looks in the two kinds at once.
+
+- **Close** takes a task out of the timer. If it is running, it stops and its time is recorded. For 20 seconds one click undoes it.
+- **Reopen** brings a closed task back, and one click starts it.
+- The pencil changes the name, the project and the description. The priority, the due date and the people of the task stay as they are in Cattr.
+- **New task** creates one in a project that already exists. It is open and belongs to you, and Cattr decides in which projects you may do it. In the timer, writing a name in the search and pressing Enter does the same.
+
+The app does not repeat a task. If you already have one with the same name in the project, it uses that one, and reopens it if it is closed. A search of the timer that finds no open task shows the closed ones with those words.
+
+Cattr only lets who manages the project, or the whole server, close and edit its tasks. For the others the buttons say so. To create a project, or to delete or share a task, use the Cattr panel: there, deleting a task deletes its time too.
 
 ## How it works
 
@@ -124,7 +136,7 @@ npm run test:browser
 
 `verify` checks the format and runs the tests against a small Cattr that lives in memory. `test:browser` runs the whole app in Chromium, Firefox and, outside Windows, WebKit. The code of the browser is in `public/`, without dependencies or build step, and `src/` delivers it.
 
-To check that the small Cattr behaves like a real one, run the contract tests against a server made for tests, with a user who has two open tasks. They remove the records that they create, and one task stays.
+To check that the small Cattr behaves like a real one, run the contract tests against a server made for tests, with a user who has two open tasks. With a user who manages the project they also close, reopen and edit tasks. They remove the records that they create, and the tasks that they create stay, closed when they can be.
 
 ```sh
 CATTR_TEST_SERVER=http://localhost:8080 CATTR_TEST_EMAIL=ana@example.org CATTR_TEST_PASSWORD=secret node --test test/contract.test.js

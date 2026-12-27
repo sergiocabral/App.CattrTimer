@@ -130,11 +130,13 @@ const toRecord = (record) => ({
   to: Date.parse(record.end_at),
 });
 
-const toTask = ({ id, task_name, project }) => ({
+const toTask = ({ id, task_name, project, can }) => ({
   id,
   name: task_name,
   project: project?.name ?? '',
   projectId: project?.id,
+  // In Cattr, only who manages the project or the whole server may change a task.
+  ...(can?.update === false && { locked: true }),
 });
 
 const withStart = (mark) => ({ ...mark, startedAt: mark.to + SECOND });
@@ -161,7 +163,48 @@ export class Cattr {
   /** The open tasks assigned to the user. */
   async tasks() {
     const where = { 'users.id': ['=', [this.#userId]], 'status.active': ['=', 1] };
-    return (await this.#call('tasks/list', { where, with: ['project'] })).map(toTask);
+    return (await this.#call('tasks/list', { where, with: ['project', 'can'] })).map(toTask);
+  }
+
+  /**
+   * The closed tasks assigned to the user, the last one to change first: `limit` of them, after the first `offset`.
+   * `words` is a piece of the name of the task or of its project, and `projectId` leaves one project only. `more`
+   * tells that there are others after these.
+   */
+  async closedTasks({ words, projectId, limit = 50, offset = 0 } = {}) {
+    const where = {
+      'users.id': ['=', [this.#userId]],
+      'status.active': ['=', 0],
+      ...(projectId && { project_id: ['=', projectId] }),
+    };
+    const tasks = await this.#call('tasks/list', {
+      where,
+      with: ['project', 'can'],
+      orderBy: ['updated_at', 'desc'],
+      limit: limit + 1, // One more tells whether the list goes on. Without a limit, Cattr fails with an offset.
+      offset,
+      ...(words && { search: { query: words, fields: ['task_name', 'project.name'] } }),
+    });
+    return {
+      tasks: tasks.slice(0, limit).map((task) => ({ ...toTask(task), closed: true })),
+      more: tasks.length > limit,
+    };
+  }
+
+  /** A task as it is right now, with its description. */
+  async task(id) {
+    const task = await this.#show(id, ['project', 'can']);
+    return { ...toTask(task), description: task.description ?? '' };
+  }
+
+  async #show(id, relations = []) {
+    try {
+      return await this.#call('tasks/show', { id, with: relations });
+    } catch (error) {
+      // Cattr says of a task that does not exist anymore what it says of one that the user may not see.
+      if (error.code !== 'authorization.forbidden') throw error;
+      throw new CattrError('refused', { code: 'task-gone' });
+    }
   }
 
   /** Any tasks that the user may see, open or not. */
@@ -177,16 +220,60 @@ export class Cattr {
 
   /** Stores an open task for the user. Cattr takes one without a status too, and then no list shows it. */
   async createTask({ name, projectId, description }) {
-    const first = { where: { active: ['=', 1] }, orderBy: ['order'], limit: 1 };
-    const [status] = await this.#call('statuses/list', first);
     const { id } = await this.#call('tasks/create', {
       project_id: projectId,
       task_name: name,
       users: [this.#userId],
-      status_id: status?.id,
+      status_id: await this.#firstStatus(1),
       ...(description && { description }), // An empty one is refused.
     });
     return id;
+  }
+
+  /** The first status of the panel that leaves a task open, or closed. */
+  async #firstStatus(active) {
+    const first = { where: { active: ['=', active] }, orderBy: ['order'], limit: 1 };
+    const [status] = await this.#call('statuses/list', first);
+    return status?.id;
+  }
+
+  /**
+   * Changes a task and returns the status that it had. Cattr fails if the project does not come with the change, and
+   * it forgets the priority and the due date that do not come: so they are read first and go back as they are.
+   */
+  async #change(id, change) {
+    const task = await this.#show(id);
+    await this.#call('tasks/edit', {
+      id,
+      project_id: task.project_id,
+      priority_id: task.priority_id,
+      ...(task.due_date && { due_date: task.due_date }),
+      ...change,
+    });
+    return task.status_id;
+  }
+
+  /** Closes a task, with the first closed status of the panel. Returns the status to open it again as it was. */
+  async closeTask(id) {
+    const status = await this.#firstStatus(0);
+    if (!status) throw new CattrError('refused', { code: 'no-closed-status' });
+    return this.#change(id, { status_id: status });
+  }
+
+  /** Opens a task again, with the status that it had or with the first open one of the panel. */
+  async reopenTask(id, status) {
+    const open = status ?? (await this.#firstStatus(1));
+    if (!open) throw new CattrError('refused', { code: 'no-open-status' });
+    await this.#change(id, { status_id: open });
+  }
+
+  /** Changes what is given: the name, the project or the description, which Cattr does not accept empty. */
+  async editTask(id, { name, projectId, description }) {
+    await this.#change(id, {
+      ...(name && { task_name: name }),
+      ...(projectId && { project_id: projectId }),
+      ...(description && { description }),
+    });
   }
 
   /** Seconds of each task between two moments, without the records that cross one of them. */

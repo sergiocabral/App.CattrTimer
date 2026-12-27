@@ -1,9 +1,12 @@
-import { $, buttons, label, language, text, when, write } from './dom.js';
+import { $, buttons, label, language, placeAfter, text, when, write } from './dom.js';
 import { SECOND, clock } from './time.js';
+import { hasWords, wordsOf as toWords } from './words.js';
 
 /** For this long after the last touch in the list, its rows stay where they are, or the next click would miss. */
 const STILL = 4 * SECOND;
 const TAGS = 10;
+/** How many closed tasks the search shows before it sends to the view of the tasks. */
+const FOUND = 5;
 
 /** What each tab shows, besides the running tasks, which are in all of them. */
 const TABS = {
@@ -13,13 +16,13 @@ const TABS = {
 };
 
 const compare = new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare;
-const plain = (words) => words.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /**
  * The tasks, with the tabs, the search and the stars. `memory` is where the chosen tab stays, `change` shows
- * everything again and `create` opens the form of a new task.
+ * everything again and `create` opens the form of a new task. `on` tells whether this view is the one on the screen.
+ * A search that finds no open task shows the `closed` ones, to `reopen` one or to `manage` them all.
  */
-export function taskList({ tracker, store, memory, change, create }) {
+export function taskList({ tracker, store, memory, on, change, create, closed, busy, reopen, manage }) {
   const [view, list, tabs, search, empty] = ['view', 'tasks', 'tabs', 'search', 'empty'].map((id) =>
     $(`#${id}`),
   );
@@ -57,14 +60,14 @@ export function taskList({ tracker, store, memory, change, create }) {
     return tasks;
   }
 
-  const wordsOf = () => plain(search.value).split(/\s+/).filter(Boolean);
+  const wordsOf = () => toWords(search.value);
 
   function chosen(tasks) {
     const words = wordsOf();
     const shows = words.length ? () => true : TABS[tab]; // The search looks everywhere, whatever the tab.
     return [...tasks.values()]
       .filter((task) => task.run || shows(task))
-      .filter(({ name, project }) => words.every((word) => plain(`${name} ${project}`).includes(word)))
+      .filter((task) => hasWords(words, task))
       .sort((a, b) => a.rank - b.rank || compare(a.name, b.name) || compare(a.project, b.project));
   }
 
@@ -107,15 +110,48 @@ export function taskList({ tracker, store, memory, change, create }) {
         : [tab === 'today' ? text.nothingToday : text.running(0), see];
     $('#timer').classList.toggle('loading', !shown && !ready);
     list.hidden = !shown && ready;
+    // The closed tasks with these words come before the offer to create one more.
+    const looks = !shown && ready && asked.length > 1;
+    if (looks) closed.ask({ words: asked });
+    const waits = looks && closed.state === 'loading';
+    const all = looks ? closed.tasks.filter((task) => hasWords(wordsOf(), task)) : [];
+    const found = all.slice(0, FOUND);
+    const rest = looks && (all.length > FOUND || closed.more);
     // The place is always in the page, or whoever listens to it would not hear a message that shows up.
-    const said = shown || !ready ? '' : message;
+    const words = found.length ? text.onlyClosed(asked) : message;
+    const state = found.map(({ id }) => [id, busy.has(id)]);
+    const said = shown || !ready ? '' : JSON.stringify([words, state, rest, waits]);
     if (empty.dataset.said === said) return;
+    const focused = empty.contains(document.activeElement);
     empty.dataset.said = said;
-    const [words, group] = ['p', 'div'].map((tag) => document.createElement(tag));
-    words.textContent = message;
+    const [saying, group] = ['p', 'div'].map((tag) => document.createElement(tag));
+    saying.textContent = words;
     group.className = 'actions';
-    group.append(...buttons([action]));
-    empty.replaceChildren(...(said ? [words, group] : []));
+    // While the closed ones do not come, no button: it would move under the click.
+    if (!waits) group.append(...buttons([action, ...(rest ? [[text.seeClosed, () => manage()]] : [])]));
+    const tasks = document.createElement('ul');
+    tasks.className = 'found';
+    for (const task of found) {
+      const [item, names, name, project, button] = ['li', 'div', 'span', 'span', 'button'].map((tag) =>
+        document.createElement(tag),
+      );
+      name.className = 'name';
+      name.textContent = task.name;
+      project.className = 'project';
+      project.textContent = task.project;
+      names.append(name, project);
+      button.type = 'button';
+      button.className = 'act';
+      button.textContent = text.reopenIt;
+      button.ariaDisabled = String(Boolean(task.locked));
+      button.ariaBusy = String(busy.has(task.id));
+      label(button, text.reopenNamed(task.name) + (task.locked ? ` ${text.mayNotChange}` : ''));
+      button.onclick = () => reopen(task);
+      item.append(names, button);
+      tasks.append(item);
+    }
+    empty.replaceChildren(...(said ? [saying, ...(found.length ? [tasks] : []), group] : []));
+    if (focused) search.focus();
   }
 
   /** `ready` tells that the tasks came from Cattr at least once. */
@@ -183,22 +219,24 @@ export function taskList({ tracker, store, memory, change, create }) {
     list.addEventListener(event, () => (touched = Date.now()), { passive: true });
   }
 
-  search.oninput = rearrange;
+  search.addEventListener('input', () => on() && rearrange());
   tabs.onchange = ({ target }) => choose(target.value);
 
   // With the keyboard: write to search, and go up and down through the tasks.
   addEventListener('keydown', (event) => {
     const { key, target, ctrlKey, metaKey, altKey, defaultPrevented } = event;
-    if (ctrlKey || metaKey || altKey || defaultPrevented || target.closest('dialog')) return;
+    if (!on() || ctrlKey || metaKey || altKey || defaultPrevented || target.closest('dialog')) return;
     if (key === 'Escape' && search.value) {
       search.value = '';
       rearrange();
       search.focus();
-    } else if (target === search || list.contains(target)) {
-      const kind = target.closest('.star') ? '.star' : '.time';
-      const places = [search, ...list.querySelectorAll(kind)];
-      const step = { ArrowDown: 1, ArrowUp: -1, Enter: target === search && 1 }[key];
-      const next = step && places[places.indexOf(target) + step];
+    } else if (target === search || list.contains(target) || empty.contains(target)) {
+      const next = placeAfter(
+        event,
+        search,
+        [list, empty],
+        target.closest('.star') ? '.star' : '.time, .act',
+      );
       const words = key === 'Enter' && target === search && search.value.trim();
       if (next || words) event.preventDefault();
       if (next) next.focus();
@@ -207,5 +245,5 @@ export function taskList({ tracker, store, memory, change, create }) {
     if (key.length === 1 && key !== ' ' && target !== search) search.focus();
   });
 
-  return { show, reveal };
+  return { show, reveal, rearrange };
 }

@@ -2,20 +2,38 @@ import { $, language, text } from './dom.js';
 
 const compare = new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare;
 
-/** The form of a new task, in a project that already exists in Cattr. `done` receives its id and what to do next. */
-export function newTaskForm({ tracker, store, done }) {
+/**
+ * The form of a task: a new one, in a project that already exists in Cattr, or one to change. `done` receives the id
+ * of the new one, whether to start it and whether it is a closed one that opened again. `changed` receives the task
+ * as it became.
+ */
+export function newTaskForm({ tracker, store, done, changed }) {
   const dialog = $('#new-task');
   const form = $('form', dialog);
   const { task: name, project, description } = form.elements;
   const say = (message) => ($('.error', form).textContent = message);
+  /** The task that the form changes, as Cattr has it, and what was being written for a new one. */
+  let editing;
+  let draft;
 
   function explain(error) {
-    if (error.kind === 'offline') return text.notCreated;
-    return error.code === 'authorization.forbidden' ? text.mayNotCreate : error.reason;
+    if (error.code === 'task-gone') return text.taskGone;
+    if (error.kind !== 'refused') return editing ? text.notSaved : text.notCreated;
+    if (error.code !== 'authorization.forbidden') return error.reason;
+    return editing ? text.mayNotChange : text.mayNotCreate;
   }
 
-  function showProjects(projects, empty) {
-    const chosen = project.value || String(store.get('project') ?? '');
+  function dress() {
+    $('h2', dialog).textContent = editing ? text.editTask : text.newTask;
+    for (const button of form.querySelectorAll('.actions button')) {
+      button.hidden = (button.value === 'save') !== Boolean(editing);
+    }
+    description.disabled = false;
+    description.placeholder = '';
+  }
+
+  function showProjects(projects, empty, own = project.value || String(store.get('project') ?? '')) {
+    const chosen = String(own);
     const options = projects
       .toSorted((a, b) => compare(a.name, b.name))
       .map(({ id, name }) => new Option(name, id));
@@ -24,8 +42,57 @@ export function newTaskForm({ tracker, store, done }) {
     project.value = options.some(({ value }) => value === chosen) ? chosen : options[0].value;
   }
 
+  /** Changes the name, the project and the description of a task. The rest of it stays as it is in Cattr. */
+  async function edit(task) {
+    draft ??= [name.value, project.value, description.value];
+    editing = { ...task };
+    say('');
+    dress();
+    const own = { id: task.projectId, name: task.project };
+    const projects = () => [own, ...tracker.projects.filter(({ id }) => id !== own.id)];
+    name.value = task.name;
+    showProjects(projects(), '', own.id);
+    description.value = '';
+    description.disabled = true;
+    description.placeholder = text.loading;
+    dialog.showModal();
+    name.focus();
+    tracker.loadProjects().then(
+      () => editing?.id === task.id && showProjects(projects(), '', project.value),
+      () => {},
+    );
+    try {
+      const now = await tracker.describe(task.id);
+      if (editing?.id !== task.id) return;
+      editing.description = now.description;
+      description.value = now.description;
+      description.disabled = false;
+      description.placeholder = '';
+    } catch (error) {
+      if (editing?.id === task.id) say(error.kind === 'refused' ? explain(error) : text.notRead);
+    }
+  }
+
+  async function save(task) {
+    const change = {};
+    if (task.name !== editing.name) change.name = task.name;
+    if (task.projectId !== editing.projectId)
+      Object.assign(change, { projectId: task.projectId, project: task.project });
+    if (!description.disabled && task.description !== editing.description) {
+      if (!task.description) {
+        say(text.emptyDescription);
+        return description.focus();
+      }
+      change.description = task.description;
+    }
+    const now = Object.keys(change).length ? await tracker.edit(editing, change) : editing;
+    dialog.close();
+    changed(now);
+  }
+
   async function open(words = '') {
     say('');
+    dress();
     if (words) name.value = words;
     showProjects(tracker.projects, text.loadingProjects);
     dialog.showModal();
@@ -53,11 +120,12 @@ export function newTaskForm({ tracker, store, done }) {
     for (const control of controls) control.disabled = true;
     say('');
     try {
-      const id = await tracker.create(task);
+      if (editing) return await save(task);
+      const { id, reused } = await tracker.create(task);
       store.set('project', task.projectId);
       form.reset();
       dialog.close();
-      done(id, start);
+      done(id, start, reused);
     } catch (error) {
       say(explain(error));
     } finally {
@@ -66,6 +134,15 @@ export function newTaskForm({ tracker, store, done }) {
   };
 
   $('.close', dialog).onclick = () => dialog.close();
+  // What was being written for a new task comes back when the change of another one ends.
+  dialog.addEventListener('close', () => {
+    if (!editing) return;
+    editing = undefined;
+    form.reset();
+    dress();
+    [name.value, , description.value] = draft;
+    draft = undefined;
+  });
 
-  return { open };
+  return { open, edit };
 }

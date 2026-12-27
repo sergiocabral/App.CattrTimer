@@ -8,7 +8,7 @@ import { startCattr } from './cattr-server.js';
  * What the app expects from Cattr. It runs against the small server of the tests and, with CATTR_TEST_SERVER,
  * CATTR_TEST_EMAIL and CATTR_TEST_PASSWORD, against a real one, which shows whether both behave the same way.
  * Use a server made for tests, with a user who has two open tasks: these records are real until the end of the run, and
- * the task that it creates stays.
+ * the tasks that it creates stay, closed if the user manages the project.
  */
 
 const {
@@ -27,6 +27,20 @@ let session;
 let cattr;
 let first;
 let second;
+
+/** Asks Cattr itself, for what the app does not read. */
+async function ask(path, body) {
+  const response = await fetch(`${server}/api/${path}`, {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      authorization: `Bearer ${session.token}`,
+    },
+    body: JSON.stringify(body),
+  });
+  return (await response.json()).data;
+}
 
 before(async () => {
   fake = real ? undefined : await startCattr();
@@ -208,7 +222,7 @@ test('a new task is open, belongs to the user and accepts records', async () => 
   const stored = { ...task, id, project: project.name };
   assert.deepEqual(
     (await cattr.tasks()).find((one) => one.id === id),
-    stored,
+    { ...stored, ...(first.locked && { locked: true }) },
   );
   assert.deepEqual(await cattr.tasksById([id]), [stored]);
   const mark = await cattr.mark(id, at(3000));
@@ -217,6 +231,107 @@ test('a new task is open, belongs to the user and accepts records', async () => 
   const nowhere = { ...task, projectId: 0 };
   await assert.rejects(cattr.createTask(nowhere), { kind: 'refused', code: 'validation_failed' });
   await assert.rejects(cattr.createTask({ ...task, name: ' ' }), { kind: 'refused' });
+});
+
+test('a task closes, opens again and changes with its priority and its due date', async (t) => {
+  const name = `Contract change ${Date.now()}`;
+  const id = await cattr.createTask({ name, projectId: first.projectId, description: 'Kept' });
+  if (first.locked) {
+    await assert.rejects(cattr.closeTask(id), { kind: 'refused', code: 'authorization.forbidden' });
+    assert.ok((await cattr.tasks()).some((task) => task.id === id));
+    return t.skip('this user does not manage the project, and Cattr leaves the tasks as they are');
+  }
+  // What a manager sets in the panel, and the app never touches.
+  const high = (await ask('priorities/list', {})).at(-1).id;
+  const { project_id, status_id: open } = await ask('tasks/show', { id });
+  await ask('tasks/edit', { id, project_id, priority_id: high, due_date: '2031-05-20' });
+  const kept = async () => {
+    const { priority_id, due_date, description } = await ask('tasks/show', { id });
+    return [priority_id, due_date.slice(0, 10), description];
+  };
+  assert.deepEqual(await kept(), [high, '2031-05-20', 'Kept']);
+
+  assert.equal(await cattr.closeTask(id), open);
+  assert.equal(
+    (await cattr.tasks()).some((task) => task.id === id),
+    false,
+  );
+  const task = { id, name, project: first.project, projectId: first.projectId };
+  assert.deepEqual((await cattr.closedTasks({ words: name })).tasks, [{ ...task, closed: true }]);
+  assert.deepEqual(await kept(), [high, '2031-05-20', 'Kept']);
+
+  await cattr.reopenTask(id, open);
+  assert.deepEqual(
+    (await cattr.tasks()).find((one) => one.id === id),
+    task,
+  );
+  assert.equal((await ask('tasks/show', { id })).status_id, open);
+  assert.deepEqual((await cattr.closedTasks({ words: name })).tasks, []);
+
+  await cattr.editTask(id, { name: `${name} again` });
+  assert.deepEqual(await cattr.task(id), { ...task, name: `${name} again`, description: 'Kept' });
+  await cattr.editTask(id, { description: 'One line\nand another' });
+  assert.deepEqual(await kept(), [high, '2031-05-20', 'One line\nand another']);
+  await assert.rejects(cattr.editTask(id, { name: `${name} again`, projectId: 2 ** 30 }), {
+    kind: 'refused',
+    code: 'validation_failed',
+  });
+
+  await cattr.closeTask(id);
+  await cattr.reopenTask(id);
+  assert.ok(
+    (await cattr.tasks()).some((one) => one.id === id),
+    'without a status to go back to, it is open',
+  );
+  await cattr.closeTask(id);
+  await assert.rejects(cattr.closeTask(0), { kind: 'refused', code: 'task-gone' });
+  await assert.rejects(cattr.task(0), { kind: 'refused', code: 'task-gone' });
+});
+
+test('the closed tasks come in pages, the last one to change first, by words and by project', async (t) => {
+  if (first.locked) return t.skip('this user does not manage the project');
+  const stamp = `page${Date.now()}`;
+  const ids = [];
+  for (const letter of ['a', 'b', 'c']) {
+    ids.push(await cattr.createTask({ name: `Contract ${stamp} ${letter}`, projectId: first.projectId }));
+  }
+  await cattr.closeTask(ids[0]);
+  await cattr.closeTask(ids[1]);
+  // Cattr keeps the moment of a change in seconds.
+  await new Promise((resolve) => setTimeout(resolve, real ? 1100 : 0));
+  await cattr.closeTask(ids[2]);
+  const read = async (query) => {
+    const { tasks, more } = await cattr.closedTasks({ words: stamp, ...query });
+    return [tasks.map(({ id }) => id), more];
+  };
+  const [all] = await read();
+  assert.equal(all[0], ids[2]);
+  assert.deepEqual(
+    all.toSorted((a, b) => a - b),
+    ids,
+  );
+  const [start, more] = await read({ limit: 2 });
+  const [rest, end] = await read({ limit: 2, offset: 2 });
+  assert.deepEqual([start, more, end], [all.slice(0, 2), true, false]);
+  assert.deepEqual(rest, all.slice(2));
+  assert.deepEqual(await read({ projectId: first.projectId }), [all, false]);
+  const other = (await cattr.projects()).find(({ id }) => id !== first.projectId);
+  if (other) assert.deepEqual(await read({ projectId: other.id }), [[], false]);
+  assert.deepEqual(await read({ words: stamp.toUpperCase() }), [all, false], 'capital letters do not matter');
+  assert.deepEqual(await read({ words: `${stamp} no` }), [[], false], 'it is one piece of text');
+});
+
+test('what a user may not change is told with the task', async () => {
+  if (fake) {
+    fake.managers = [];
+    const tasks = await cattr.tasks();
+    assert.ok(tasks.length && tasks.every((task) => task.locked));
+    assert.ok((await cattr.closedTasks()).tasks.every((task) => task.locked && task.closed));
+    await assert.rejects(cattr.closeTask(first.id), { kind: 'refused', code: 'authorization.forbidden' });
+    await assert.rejects(cattr.editTask(first.id, { name: 'Other' }), { code: 'authorization.forbidden' });
+    fake.managers = [2];
+  }
+  assert.equal((await cattr.task(first.id)).locked, first.locked);
 });
 
 test('a refusal says why', async () => {

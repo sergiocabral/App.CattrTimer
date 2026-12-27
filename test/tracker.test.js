@@ -668,7 +668,8 @@ test('a new task shows up at once, and can start right away', async (t) => {
     { id: 2, name: 'Internal tools' },
   ]);
   const task = { name: 'Answer the customer', projectId: 1, project: 'Website' };
-  const id = await tracker.create({ ...task, description: '' });
+  const { id, reused } = await tracker.create({ ...task, description: '' });
+  assert.equal(reused, false);
   assert.deepEqual(
     tracker.tasks.find((one) => one.id === id),
     { ...task, id },
@@ -712,6 +713,208 @@ test('a refusal to create a task is told, and an access that ended too', async (
   cattr.tokens.clear();
   await assert.rejects(browser.tracker.create(task), { kind: 'denied' });
   assert.deepEqual(browser.events, ['denied']);
+});
+
+test('a task closes, and opens again as it was', async (t) => {
+  const { cattr, browser } = await setup(t);
+  const { tracker } = browser;
+  const task = tracker.tasks.find(({ id }) => id === 2);
+  Object.assign(cattr.tasks[1], { priority: 3, due: '2031-05-20', description: 'Kept' });
+  const status = await tracker.close(task);
+  assert.equal(status, 1);
+  assert.equal(
+    tracker.tasks.some(({ id }) => id === 2),
+    false,
+    'the list does not wait for the next reading',
+  );
+  assert.equal(tracker.others.length, 0, 'without time today, the list of today does not have it either');
+  const { open, priority, due, description } = cattr.tasks[1];
+  assert.deepEqual([open, priority, due, description], [false, 3, '2031-05-20', 'Kept']);
+  assert.deepEqual((await tracker.closed()).tasks[0], { ...task, closed: true });
+
+  await tracker.reopen(task, status);
+  assert.deepEqual(tracker.tasks.at(-1), task);
+  assert.deepEqual(
+    [cattr.tasks[1].open, cattr.tasks[1].priority, cattr.tasks[1].due],
+    [true, 3, '2031-05-20'],
+  );
+  await tracker.load();
+  assert.equal(tracker.tasks.length, 5);
+});
+
+test('a running task closes and stops, and its time is recorded', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  const task = tracker.tasks.find(({ id }) => id === 1);
+  await tracker.start(1);
+  await tracker.start(2);
+  clock.pass(90);
+  await tracker.close(task);
+  assert.deepEqual(browser.running, [2], 'it stops at once');
+  assert.equal(cattr.tasks[0].open, false);
+  await tracker.sync();
+  assert.deepEqual(
+    cattr.history(clock.zero).filter(([id]) => id === 1),
+    [[1, 0, 90]],
+  );
+  assert.deepEqual(tracker.others, [task], 'with time today, the list of today still has it');
+  assert.equal(browser.seconds(1), 90);
+});
+
+test('a task that Cattr refuses to stop closes, and the refusal is told as always', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  const task = tracker.tasks.find(({ id }) => id === 1);
+  await tracker.start(1);
+  clock.pass(60);
+  cattr.trouble = (path, body) => (path === 'time-intervals/create' && !body.mouse_fill ? 403 : undefined);
+  await tracker.close(task);
+  await tracker.sync();
+  assert.deepEqual([browser.running, cattr.tasks[0].open], [[1], false]);
+  assert.deepEqual(
+    browser.notices.map(({ type, click, taskId }) => [type, click, taskId]),
+    [['refused', 'stop', 1]],
+  );
+  const { name, project } = tracker.state().running.get(1);
+  assert.deepEqual(
+    [name, project],
+    [task.name, task.project],
+    'and the run still has its name on the screen',
+  );
+});
+
+test('without an answer from Cattr, a task does not close and goes on as it was', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  const task = tracker.tasks.find(({ id }) => id === 1);
+  await tracker.start(1);
+  clock.pass(60);
+  cattr.trouble = (path) => (path.startsWith('tasks/') ? 'drop' : undefined);
+  await assert.rejects(tracker.close(task), { kind: 'offline' });
+  assert.deepEqual([browser.running, tracker.waiting, cattr.tasks[0].open], [[1], 0, true]);
+  assert.ok(tracker.tasks.some(({ id }) => id === 1));
+  cattr.trouble = (path) => (path === 'tasks/edit' ? 500 : undefined);
+  await assert.rejects(tracker.close(task), { kind: 'failed' });
+  assert.deepEqual([browser.running, cattr.tasks[0].open], [[1], true]);
+});
+
+test('a list that was on its way does not bring back a task that closed, nor take away one that opened', async (t) => {
+  const { cattr, browser } = await setup(t);
+  const { tracker } = browser;
+  const [first, second] = tracker.tasks;
+  // The list leaves Cattr, and only arrives after the changes.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  cattr.hold = (path) => (path === 'tasks/list' ? held : undefined);
+  const loading = tracker.load();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  cattr.hold = () => undefined;
+  await tracker.close(first);
+  await tracker.edit(second, { name: 'Another name' });
+  const closed = { id: 6, name: 'Old closed task', project: 'Internal tools', projectId: 2 };
+  await tracker.reopen(closed);
+  release();
+  await loading;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const names = tracker.tasks.map(({ id, name }) => [id, name]);
+  assert.equal(
+    names.some(([id]) => id === first.id),
+    false,
+  );
+  assert.deepEqual(
+    names.filter(([id]) => id === second.id || id === 6),
+    [
+      [second.id, 'Another name'],
+      [6, 'Old closed task'],
+    ],
+  );
+  await tracker.load();
+  assert.equal(tracker.tasks.length, 5, 'and the next list agrees');
+});
+
+test('a refusal to close, to open again or to change a task is told', async (t) => {
+  const { cattr, browser } = await setup(t);
+  const { tracker } = browser;
+  cattr.managers = [];
+  await tracker.load();
+  const task = tracker.tasks.find(({ id }) => id === 1);
+  assert.equal(task.locked, true);
+  const forbidden = { kind: 'refused', code: 'authorization.forbidden' };
+  await assert.rejects(tracker.close(task), forbidden);
+  await assert.rejects(tracker.edit(task, { name: 'Other' }), forbidden);
+  const [closed] = (await tracker.closed()).tasks;
+  assert.deepEqual([closed.id, closed.locked, closed.closed], [6, true, true]);
+  await assert.rejects(tracker.reopen(closed), forbidden);
+  assert.deepEqual([tracker.tasks.length, cattr.tasks[0].open, cattr.tasks[5].open], [5, true, false]);
+  cattr.managers = [2];
+  cattr.statuses = cattr.statuses.filter(({ active }) => active);
+  await assert.rejects(tracker.close(task), { kind: 'refused', code: 'no-closed-status' });
+  cattr.tasks.splice(0, 1);
+  await assert.rejects(tracker.edit(task, { name: 'Other' }), { kind: 'refused', code: 'task-gone' });
+  assert.deepEqual(browser.events, []);
+  cattr.tokens.clear();
+  await assert.rejects(tracker.closed(), { kind: 'denied' });
+  assert.deepEqual(browser.events, ['denied']);
+});
+
+test('the name, the project and the description of a task change, and the rest of it stays', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  const task = tracker.tasks.find(({ id }) => id === 1);
+  Object.assign(cattr.tasks[0], { priority: 3, due: '2031-05-20', description: 'Kept' });
+  assert.deepEqual(await tracker.describe(1), { ...task, description: 'Kept' });
+  const renamed = await tracker.edit(task, { name: 'Review the whole checkout' });
+  assert.deepEqual(renamed, { ...task, name: 'Review the whole checkout' });
+  assert.deepEqual(tracker.tasks[0], renamed);
+  const moved = await tracker.edit(renamed, {
+    projectId: 2,
+    project: 'Internal tools',
+    description: 'Other',
+  });
+  assert.deepEqual(tracker.tasks[0], { ...renamed, projectId: 2, project: 'Internal tools' });
+  const { name, project, priority, due, description, open, users } = cattr.tasks[0];
+  assert.deepEqual(
+    [name, project, priority, due, description, open, users],
+    ['Review the whole checkout', 2, 3, '2031-05-20', 'Other', true, [2]],
+  );
+  await assert.rejects(tracker.edit(moved, { projectId: 9, project: 'Nowhere' }), { kind: 'refused' });
+  assert.deepEqual(tracker.tasks[0], moved);
+  // A closed task with time today is in the other list, and changes there.
+  await tracker.start(1);
+  clock.pass(60);
+  await tracker.close(moved);
+  await tracker.edit(moved, { name: 'Checkout' });
+  assert.deepEqual(tracker.others, [{ ...moved, name: 'Checkout' }]);
+});
+
+test('a new task with the name of a closed one of the project opens that one again', async (t) => {
+  const { cattr, browser } = await setup(t);
+  const { tracker } = browser;
+  const count = () => cattr.tasks.length;
+  const twin = { name: '  old CLOSED  task ', projectId: 2, project: 'Internal tools' };
+  assert.deepEqual(await tracker.create(twin), { id: 6, reused: true });
+  assert.deepEqual([count(), cattr.tasks[5].open], [6, true]);
+  assert.deepEqual(tracker.tasks.at(-1), {
+    id: 6,
+    name: 'Old closed task',
+    project: 'Internal tools',
+    projectId: 2,
+  });
+  assert.deepEqual(
+    await tracker.create(twin),
+    { id: 6, reused: false },
+    'and now it is an open one with that name',
+  );
+
+  // In another project it is another task.
+  await tracker.close(tracker.tasks.at(-1));
+  const other = await tracker.create({ ...twin, name: 'Old closed task', projectId: 1, project: 'Website' });
+  assert.deepEqual([other, count(), cattr.tasks[5].open], [{ id: 7, reused: false }, 7, false]);
+
+  // Who may not open it again gets a new one, as before.
+  cattr.managers = [];
+  assert.deepEqual(await tracker.create({ ...twin, name: 'Old closed task' }), { id: 8, reused: false });
+  assert.deepEqual([count(), cattr.tasks[5].open], [8, false]);
 });
 
 test('a task with time today keeps its name after it is closed in the panel', async (t) => {

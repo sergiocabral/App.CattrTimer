@@ -1,5 +1,6 @@
 import { CattrError } from './cattr.js';
 import { DAY, MINUTE, SECOND, splitByDay, startOfDay, subtract, toSecond } from './time.js';
+import { longest, sameName } from './words.js';
 
 /** Between the end of a record and a start whose mark fits after it. */
 const GAP = 3 * SECOND;
@@ -166,27 +167,112 @@ export class Tracker extends EventTarget {
   }
 
   /**
-   * Creates a task and returns its id. If the person already has an open task with this name in this project, it is
-   * that one: nobody could tell the two apart, and it is what a try whose answer got lost leaves behind.
+   * Creates a task and returns its `id`. If the person already has a task with this name in this project, it is that
+   * one: nobody could tell the two apart, and it is what a try whose answer got lost leaves behind. A closed one opens
+   * again, and `reused` tells it.
    */
   async create(task) {
-    const isIt = ({ name, projectId }) => name === task.name && projectId === task.projectId;
-    const find = async () => (await this.#insist(() => this.#cattr.tasks())).find(isIt)?.id;
-    let id = await find();
+    const isIt = ({ name, projectId }) => sameName(name, task.name) && projectId === task.projectId;
+    const find = async () => (await this.#insist(() => this.#cattr.tasks())).find(isIt);
+    let found = await find();
+    const twin = found ? undefined : await this.#reopenTwin(task, isIt);
+    found ??= twin;
     try {
-      id ??= await this.#insist(() => this.#cattr.createTask(task));
+      found ??= { ...task, id: await this.#insist(() => this.#cattr.createTask(task)) };
     } catch (error) {
       if (error.kind === 'refused') throw error;
-      id = await find();
-      if (!id) throw error;
+      found = await find();
+      if (!found) throw error;
     }
-    const { name, project, projectId } = task;
+    this.#keep(() => this.#open(found));
+    return { id: found.id, reused: Boolean(twin) };
+  }
+
+  /** The closed task that a new one would repeat, open again. Who may not change it gets another one. */
+  async #reopenTwin({ name, projectId }, isIt) {
+    // Cattr looks for one piece of text, and the name may differ in its spaces and in its capital letters.
+    const query = { words: longest(name), projectId };
+    const { tasks } = await this.#insist(() => this.#cattr.closedTasks(query));
+    const twin = tasks.find(isIt);
+    if (!twin || twin.locked) return undefined;
+    try {
+      await this.#insist(() => this.#cattr.reopenTask(twin.id));
+    } catch (error) {
+      if (error.kind !== 'refused') throw error;
+      return undefined;
+    }
+    return twin;
+  }
+
+  /** The closed tasks of the person that answer a question, as Cattr has them now. */
+  closed(query) {
+    return this.#insist(() => this.#cattr.closedTasks(query));
+  }
+
+  /** A task as Cattr has it now, with its description. */
+  describe(id) {
+    return this.#insist(() => this.#cattr.task(id));
+  }
+
+  /**
+   * Closes a task and returns the status that it had, to open it again as it was. If it is running, it stops then,
+   * and its time is recorded: without an answer from Cattr nothing changes, and the task goes on.
+   */
+  async close(task) {
+    const status = await this.#insist(() => this.#cattr.closeTask(task.id));
+    const { id, name, project, projectId } = task;
+    const { running, seconds } = this.state();
+    const runs = running.has(id);
+    this.#keep(() => {
+      this.#store.set(
+        'tasks',
+        this.tasks.filter((one) => one.id !== id),
+      );
+      // With time today, it goes on in the list of today.
+      if (!runs && !seconds.get(id)) return;
+      const others = this.others.filter((one) => one.id !== id);
+      this.#store.set('others', [...others, { id, name, project, projectId }]);
+    });
+    if (runs) this.stop([id]);
+    return status;
+  }
+
+  /** Opens a closed task again, with the status that it had or with the first open one of the panel. */
+  async reopen(task, status) {
+    await this.#insist(() => this.#cattr.reopenTask(task.id, status));
+    this.#keep(() => this.#open(task));
+  }
+
+  /** Changes what is given of a task, open or not: `name`, `projectId` with its `project`, `description`. */
+  async edit(task, change) {
+    await this.#insist(() => this.#cattr.editTask(task.id, change));
+    const { name = task.name, projectId = task.projectId, project = task.project } = change;
+    const changed = (one) => (one.id === task.id ? { ...one, name, projectId, project } : one);
+    this.#keep(() => {
+      this.#store.set('tasks', this.tasks.map(changed));
+      if (this.others.length) this.#store.set('others', this.others.map(changed));
+    });
+    return changed(task);
+  }
+
+  /** Puts a task in the list of the open ones. */
+  #open({ id, name, project, projectId, locked }) {
+    const others = this.others.filter((one) => one.id !== id);
+    this.#store.set('others', others.length ? others : undefined);
     this.#store.set('tasks', [
       ...this.tasks.filter((one) => one.id !== id),
-      { id, name, project, projectId },
+      { id, name, project, projectId, ...(locked && { locked }) },
     ]);
-    this.#changed();
-    return id;
+  }
+
+  /** Changes the lists at once. A reading that was on its way may bring them as they were, so it changes them again. */
+  #keep(change) {
+    const again = () => {
+      change();
+      this.#changed();
+    };
+    again();
+    this.#listing?.then(again);
   }
 
   /** For what the person is waiting for: they see the failure, instead of another try later. */

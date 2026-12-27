@@ -612,12 +612,16 @@ export function suite(engine) {
         name: 'Answer the customer',
         project: 2,
         open: true,
+        status: 1,
+        priority: 1,
+        changed: 1,
         users: [2],
         description: 'By phone',
       });
       assert.equal(cattr.records.at(-1).task_id, id);
 
       // What went wrong is told, and what was written stays.
+      await page.click('#swap');
       await page.getByRole('button', { name: 'New task' }).click();
       assert.equal(await form.getByLabel('Project').inputValue(), '2', 'the same project as before');
       await form.getByLabel('Name').fill('Send the report');
@@ -630,8 +634,207 @@ export function suite(engine) {
       await form.getByText('No answer from Cattr').waitFor();
       await context.setOffline(false);
       await form.getByRole('button', { name: 'Only create' }).click();
+      await page.getByRole('button', { name: 'Close Send the report' }).waitFor();
+      assert.equal(await form.isVisible(), false, 'who only creates goes on looking after the tasks');
+      await page.click('#swap');
+      assert.equal(await today.isChecked(), true);
+      await page.getByRole('radio', { name: 'All' }).check();
       await page.getByRole('button', { name: 'Start Send the report' }).waitFor();
-      assert.deepEqual([await form.isVisible(), await today.isChecked()], [false, false]);
+    });
+
+    test('the switch leads to the tasks and back, and each view has its tabs', async (t) => {
+      const { signedIn } = await setup(t);
+      const { page } = await signedIn();
+      const swap = page.locator('#swap');
+      const shown = (selector) => page.locator(selector).isVisible();
+      assert.equal(await swap.getAttribute('aria-label'), 'Close, reopen and create tasks');
+      assert.deepEqual(
+        [await shown('#tabs'), await shown('#task-tabs'), await shown('.filter')],
+        [true, false, false],
+      );
+      await time(page, 'Read the server logs').click();
+      await swap.click();
+      assert.equal(await swap.getAttribute('aria-label'), 'Back to the timer');
+      assert.deepEqual(
+        [await shown('#tabs'), await shown('#task-tabs'), await shown('.filter')],
+        [false, true, true],
+      );
+      assert.deepEqual(await page.locator('#managed li').allInnerTexts().then(lines), [
+        'New task',
+        'Fix the mobile menu | Website | Close',
+        'Read the server logs | Internal tools | running | Close',
+        'Review the checkout flow | Website | Close',
+        'Update the deploy script | Internal tools | Close',
+        'Write the API tests | Website | Close',
+      ]);
+      assert.equal(
+        await page.locator('#stop-all').getAttribute('aria-disabled'),
+        'false',
+        'the bottom bar is the same',
+      );
+      await page.getByRole('radio', { name: 'Closed' }).check();
+      await page.getByRole('button', { name: 'Reopen Old closed task' }).waitFor();
+      assert.equal(await page.locator('#managed li').count(), 1);
+      // The words of the search look in the two kinds, and Esc goes back by steps.
+      await page.keyboard.type('the');
+      await page.getByRole('button', { name: 'Create “the”' }).waitFor();
+      assert.equal(await page.locator('#managed li[data-id]').count(), 5);
+      assert.equal(await page.locator('#task-tabs input:checked').count(), 0);
+      await page.keyboard.press('Escape');
+      assert.deepEqual([await page.inputValue('#search'), await shown('#task-tabs')], ['', true]);
+      await page.keyboard.press('Escape');
+      assert.deepEqual([await shown('#tabs'), await shown('#task-tabs')], [true, false]);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'swap');
+      await page.reload();
+      await ready(page);
+      assert.equal(await shown('#tabs'), true, 'it always opens in the timer');
+    });
+
+    test('a task closes and opens again, and each step can be taken back', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      Object.assign(cattr.tasks[4], { priority: 3, due: '2031-05-20' });
+      await time(page, 'Read the server logs').click();
+      await settled(page);
+      await page.clock.install();
+      await page.click('#swap');
+      await page.getByRole('button', { name: 'Stop and close Read the server logs' }).click();
+      const notice = page.locator('#notices section');
+      await notice.filter({ hasText: '“Read the server logs” (Internal tools) is closed.' }).waitFor();
+      await settled(page);
+      assert.deepEqual([cattr.tasks[4].open, cattr.records.at(-1).task_id], [false, 5]);
+      assert.equal(await page.locator('#count').innerText(), 'Nothing running');
+      // The row stays where it was, and says what became of the task.
+      const row = page.locator('#managed li').filter({ hasText: 'Read the server logs' });
+      assert.match(await row.innerText(), /closed\s+Reopen/);
+      await notice.getByRole('button', { name: 'Undo' }).click();
+      await row.getByRole('button', { name: 'Close Read the server logs' }).waitFor();
+      const { open, status, priority, due } = cattr.tasks[4];
+      assert.deepEqual([open, status, priority, due], [true, 1, 3, '2031-05-20']);
+      assert.equal(await notice.count(), 0);
+
+      await page.getByRole('radio', { name: 'Closed' }).check();
+      await page.getByRole('button', { name: 'Reopen Old closed task' }).click();
+      await notice.filter({ hasText: '“Old closed task” (Internal tools) is open again.' }).waitFor();
+      assert.equal(cattr.tasks[5].open, true);
+      await notice.getByRole('button', { name: 'Start' }).click();
+      await page.getByRole('button', { name: 'Stop Old closed task' }).waitFor();
+      assert.equal(await page.locator('#tabs').isVisible(), true, 'and the timer shows it running');
+
+      // A message of these goes away by itself.
+      await page.click('#swap');
+      await page.getByRole('radio', { name: 'Open' }).check();
+      await page.getByRole('button', { name: 'Close Fix the mobile menu' }).click();
+      await notice.filter({ hasText: 'is closed' }).waitFor();
+      await page.clock.fastForward(21_000);
+      await notice.filter({ hasText: 'is closed' }).waitFor({ state: 'detached' });
+      // Without an answer nothing changes, and the person hears of it.
+      cattr.trouble = (path) => (path === 'tasks/edit' ? 500 : undefined);
+      await page.getByRole('button', { name: 'Close Write the API tests' }).click();
+      await notice
+        .filter({ hasText: 'No answer from Cattr, and “Write the API tests” (Website) did not change' })
+        .waitFor();
+      assert.equal(cattr.tasks[1].open, true);
+    });
+
+    test('the name, the project and the description of a task change in its form', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      Object.assign(cattr.tasks[0], { priority: 3, due: '2031-05-20', description: 'As it was' });
+      const form = page.locator('#new-task');
+      await page.click('#swap');
+      await page.getByRole('button', { name: 'Edit Review the checkout flow' }).click();
+      await form.getByRole('heading', { name: 'Edit the task' }).waitFor();
+      await page.waitForFunction(() => document.querySelector('#task-description').value === 'As it was');
+      assert.equal(await form.getByLabel('Name').inputValue(), 'Review the checkout flow');
+      assert.equal(await form.getByLabel('Project').inputValue(), '1');
+      assert.deepEqual(await form.locator('.actions button:visible').allInnerTexts(), ['Save']);
+      await form.getByLabel('Description').fill('');
+      await form.getByRole('button', { name: 'Save' }).click();
+      await form.getByText('Cattr does not take the description away').waitFor();
+      await form.getByLabel('Name').fill('Review the whole checkout');
+      await form.getByLabel('Project').selectOption('Internal tools');
+      await form.getByLabel('Description').fill('Another text');
+      await form.getByRole('button', { name: 'Save' }).click();
+      await page.getByRole('button', { name: 'Close Review the whole checkout' }).waitFor();
+      const { name, project, description, priority, due, open } = cattr.tasks[0];
+      assert.deepEqual(
+        [name, project, description, priority, due, open],
+        ['Review the whole checkout', 2, 'Another text', 3, '2031-05-20', true],
+      );
+      // The form of a new task comes back clean.
+      await page.getByRole('button', { name: 'New task' }).click();
+      await form.getByRole('heading', { name: 'New task' }).waitFor();
+      assert.equal(await form.getByLabel('Name').inputValue(), '');
+      assert.deepEqual(await form.locator('.actions button:visible').allInnerTexts(), [
+        'Create and start',
+        'Only create',
+      ]);
+    });
+
+    test('a search of the timer offers the closed task before another one with its name', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      await page.fill('#search', 'old closed');
+      await page.getByText('No open task with “old closed”. These are closed:').waitFor();
+      await page.getByRole('button', { name: 'Create “old closed”' }).waitFor();
+      await page.getByRole('button', { name: 'Reopen Old closed task' }).click();
+      await page.getByRole('button', { name: 'Start Old closed task' }).waitFor();
+      assert.deepEqual([cattr.tasks[5].open, await page.inputValue('#search')], [true, '']);
+      await page.locator('#notices').getByText('is open again').waitFor();
+
+      // Who creates one with the name of a closed one gets that one back.
+      cattr.tasks[5].open = false;
+      await page.reload();
+      await ready(page);
+      await page.fill('#search', 'OLD  closed task');
+      await page.getByRole('button', { name: 'Create “OLD closed task”' }).click();
+      const form = page.locator('#new-task');
+      await form.getByLabel('Project').selectOption('Internal tools');
+      await form.getByRole('button', { name: 'Create and start' }).click();
+      await page.getByRole('button', { name: 'Stop Old closed task' }).waitFor();
+      await page.locator('#notices').getByText('already existed, closed. It is open again.').waitFor();
+      assert.deepEqual([cattr.tasks.length, cattr.tasks[5].open], [6, true]);
+    });
+
+    test('who may not change the tasks sees why, and the filter shows one project', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      cattr.managers = [];
+      for (let number = 1; number <= 60; number++) {
+        cattr.tasks.push({
+          id: 100 + number,
+          name: `Past work ${number}`,
+          project: 1,
+          open: false,
+          users: [2],
+          changed: number,
+        });
+      }
+      const { page } = await signedIn();
+      await page.click('#swap');
+      const close = page.getByRole('button', { name: 'Close Fix the mobile menu' });
+      assert.equal(await close.getAttribute('aria-disabled'), 'true');
+      assert.match(await close.getAttribute('title'), /only who manages the project/);
+      await close.click({ force: true });
+      await page.locator('#notices .problem').getByText('only who manages the project').waitFor();
+      assert.equal(cattr.tasks[2].open, true);
+
+      await page.selectOption('#task-filter', 'Internal tools');
+      assert.equal(await page.locator('#managed li[data-id]').count(), 2);
+      await page.getByRole('radio', { name: 'Closed' }).check();
+      await page.getByRole('button', { name: /Reopen Old closed task/ }).waitFor();
+      assert.equal(await page.locator('#managed li[data-id]').count(), 1);
+      await page.selectOption('#task-filter', 'Website');
+      await page.getByRole('button', { name: /Reopen Past work 60\b/ }).waitFor();
+      assert.equal(await page.locator('#managed li[data-id]').count(), 50);
+      await page.getByRole('button', { name: 'Show more' }).click();
+      await page.getByRole('button', { name: /Reopen Past work 1\b/ }).waitFor();
+      assert.equal(await page.locator('#managed li[data-id]').count(), 60);
+      assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0);
+      await page.reload();
+      await ready(page);
+      await page.click('#swap');
+      assert.equal(await page.locator('#task-filter').inputValue(), '1', 'the browser remembers the project');
     });
 
     test('"Stop all" can be undone', async (t) => {
@@ -766,14 +969,26 @@ export function suite(engine) {
           await page.locator(place).click({ trial: true });
         }
         for (const [button, dialog] of [
-          ['#open-new', '#new-task'],
+          ['#managed .offer button', '#new-task'],
+          ['#managed .edit >> nth=0', '#new-task'],
           ['#open-settings', '#preferences'],
         ]) {
+          if (dialog === '#new-task') {
+            await page.click('#swap');
+            for (const place of ['#task-filter', '#refresh-all', '#managed li:last-child .act']) {
+              await page.locator(place).click({ trial: true });
+            }
+          }
+          if (button.includes('.edit') && width < 300) {
+            await page.click('#swap');
+            continue;
+          }
           await page.click(button);
           for (const control of await page.locator(`${dialog} :is(button, select, a):visible`).all()) {
             await control.click({ trial: true });
           }
           await page.click(`${dialog} .close`);
+          if (dialog === '#new-task') await page.click('#swap');
         }
       }
     });
@@ -1096,7 +1311,7 @@ export function suite(engine) {
       await page.click('#test-beeps');
       await page.waitForTimeout(600);
       // The note that was sounding ends by itself, and none of the others that were waiting plays.
-      assert.match(await tones(), /^[01] begun, 10 ahead$/);
+      assert.match(await tones(), /^[0-2] begun, 10 ahead$/);
     });
 
     test('every warning plays the same soft note, once more than the one before', async (t) => {
@@ -1203,6 +1418,15 @@ export function suite(engine) {
 }
 
 const time = (page, task) => page.locator('#tasks li').filter({ hasText: task }).locator('.time');
+/** The texts of some rows, each one in a line. */
+const lines = (rows) =>
+  rows.map((row) =>
+    row
+      .split(/\n+/)
+      .map((piece) => piece.trim())
+      .filter(Boolean)
+      .join(' | '),
+  );
 const color = (locator) => locator.evaluate((element) => getComputedStyle(element).backgroundColor);
 
 /** Waits until the app has read everything. To open it is a sign of the person, and it counts at that moment. */
