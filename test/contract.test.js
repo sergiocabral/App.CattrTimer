@@ -288,6 +288,23 @@ test('a task closes, opens again and changes with its priority and its due date'
   await assert.rejects(cattr.task(0), { kind: 'refused', code: 'task-gone' });
 });
 
+test('a task that closes while it runs keeps its mark and accepts its hours', async (t) => {
+  if (first.locked) return t.skip('this user does not manage the project');
+  // Cattr takes 120 requests a minute from each person, and a whole run as a manager needs more.
+  if (real) await new Promise((resolve) => setTimeout(resolve, 60 * SECOND));
+  const id = await cattr.createTask({ name: `Contract running ${Date.now()}`, projectId: first.projectId });
+  const mark = await cattr.mark(id, at(4000));
+  await cattr.closeTask(id);
+  const marks = async () => (await cattr.marks()).filter(({ taskId }) => taskId === id).map((one) => one.id);
+  assert.deepEqual(await marks(), [mark.id]);
+  // This is how the app stops a task: its hours come first, and then the mark goes away.
+  const hours = await cattr.record(id, at(4000), at(4600));
+  assert.deepEqual([hours.taskId, hours.from, hours.to], [id, at(4000), at(4600)]);
+  await cattr.remove(mark.id);
+  assert.deepEqual(await marks(), []);
+  assert.ok((await cattr.records(at(4000), at(4600))).some((record) => record.id === hours.id));
+});
+
 test('the closed tasks come in pages, the last one to change first, by words and by project', async (t) => {
   if (first.locked) return t.skip('this user does not manage the project');
   const stamp = `page${Date.now()}`;
