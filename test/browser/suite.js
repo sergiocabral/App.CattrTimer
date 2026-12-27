@@ -982,6 +982,11 @@ export function suite(engine) {
               return tabs.right <= filter.left;
             });
             assert.equal(apart, true, `the filter is not over the tabs at ${size}`);
+            const faint = await page.evaluate(() => {
+              const { color } = getComputedStyle(document.querySelector('#task-filter option'));
+              return color === 'rgba(0, 0, 0, 0)' || color === 'transparent';
+            });
+            assert.equal(faint, false, `the projects of the filter can be read at ${size}`);
             for (const place of ['#task-filter', '#refresh-all', '#managed li:last-child .act']) {
               await page.locator(place).click({ trial: true });
             }
@@ -1052,7 +1057,7 @@ export function suite(engine) {
         String(lengths),
       );
       assert.equal(await page.title(), '2 tasks stopped');
-      await alert.getByRole('button', { name: 'Start again' }).click();
+      await alert.getByRole('button', { name: 'Start over' }).click();
       await page.locator('#count').filter({ hasText: '2 tasks running' }).waitFor();
       assert.equal(await alert.isVisible(), false);
 
@@ -1079,7 +1084,7 @@ export function suite(engine) {
       await alert.getByText('1 task stopped').waitFor();
       await settled(page);
       await page.clock.fastForward(30 * MINUTE);
-      await alert.getByRole('button', { name: /^Count since/ }).click();
+      await alert.getByRole('button', { name: 'Continue' }).click();
       await page.locator('#count').filter({ hasText: '1 task running' }).waitFor();
       await settled(page);
       await page.click('#stop-all');

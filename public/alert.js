@@ -22,9 +22,9 @@ export function presenceAlert({ presence, start, change }) {
     stopped: () => ({
       title: text.stoppedTitle(presence.stopped.tasks.length),
       actions: [
-        [text.startAgain, () => again()],
-        [text.countSince(when(presence.stopped.at, 'short')), () => again(presence.stopped.at)],
-        [text.close, () => presence.forgetStopped()],
+        [text.startOver, () => again()],
+        [text.resume, () => again(presence.stopped.at)],
+        [text.leaveStopped, () => presence.forgetStopped()],
       ],
     }),
   };
@@ -59,7 +59,8 @@ export function presenceAlert({ presence, start, change }) {
       const { length } = presence.watched(question);
       write($('p', dialog), text.question(length, when(question, 'short')) + more);
     } else if (stopped) {
-      write($('p', dialog), text.stopped(stopped.tasks.length, when(stopped.at, 'short')) + more);
+      const at = when(stopped.at, 'short');
+      write($('p', dialog), `${text.stopped(stopped.tasks.length, at)} ${text.stoppedChoice(at)}${more}`);
     }
     const title = kind && $('h2', dialog).textContent;
     return left ? `${left} · ${title}` : title;

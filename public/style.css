@@ -760,6 +760,12 @@ button[aria-busy='true'] {
   font-size: 0.875rem;
 }
 
+/* The list that opens has the colors of any other, whatever the ones of the closed filter. */
+.filter option {
+  background: var(--paper);
+  color: var(--text);
+}
+
 .filter.chosen {
   color: var(--blue-text);
 }

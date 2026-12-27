@@ -189,6 +189,11 @@ const en = {
   stopped: (count, time) => `There was no sign of you, so ${plural(count, 'it', 'they')} stopped at ${time}.`,
   goOn: (count) => plural(count, '1 task started elsewhere goes on.', '# tasks started elsewhere go on.'),
   countSince: (time) => `Count since ${time}`,
+  startOver: 'Start over',
+  resume: 'Continue',
+  leaveStopped: 'Stop',
+  stoppedChoice: (time) =>
+    `Start over counts from now, Continue counts since ${time}, and Stop leaves all as it is.`,
 };
 
 const pt = {
@@ -386,6 +391,11 @@ const pt = {
       'Continuam # tarefas iniciadas em outro lugar.',
     ),
   countSince: (time) => `Contar desde ${time}`,
+  startOver: 'Recomeçar',
+  resume: 'Continuar',
+  leaveStopped: 'Parar',
+  stoppedChoice: (time) =>
+    `Recomeçar conta a partir de agora, Continuar conta desde ${time} e Parar deixa tudo como está.`,
 };
 
 export const languages = { en, pt };
