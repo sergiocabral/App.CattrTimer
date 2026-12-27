@@ -1312,18 +1312,21 @@ export function suite(engine) {
     test('the button that plays the beeps begins again if pressed again', async (t) => {
       const { signedIn } = await setup(t);
       const { page } = await signedIn(DESKTOP, async (page) => {
+        await fromNoon(page);
         await page.addInitScript(soundFollowsClock, 200);
         await page.addInitScript(followTones);
       });
       const tones = () => page.evaluate(() => window.tones());
       await page.click('#open-settings');
+      // From here on, the time only goes by when the test says so: a slow computer would play more notes in between.
+      await page.clock.pauseAt(await page.evaluate((minute) => Date.now() + minute, MINUTE));
       await page.dblclick('#test-beeps');
-      await page.waitForTimeout(600);
+      await page.clock.runFor(600);
       assert.equal(await tones(), '0 begun, 10 ahead');
       await page.click('#test-beeps');
-      await page.waitForTimeout(600);
+      await page.clock.runFor(600);
       // The note that was sounding ends by itself, and none of the others that were waiting plays.
-      assert.match(await tones(), /^[0-2] begun, 10 ahead$/);
+      assert.equal(await tones(), '1 begun, 10 ahead');
     });
 
     test('every warning plays the same soft note, once more than the one before', async (t) => {
