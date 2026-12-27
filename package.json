@@ -1,6 +1,6 @@
 {
   "name": "app-cattrtimer",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "A web timer for Cattr that runs several tasks at the same time",
   "private": true,
   "license": "MIT",
