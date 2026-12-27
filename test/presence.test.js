@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BEEPS } from '../public/beeper.js';
+import { BEEPS, NOTE, lasts } from '../public/beeper.js';
 import { COUNTDOWN, Presence } from '../public/presence.js';
 import { Store } from '../public/store.js';
 import { MINUTE, SECOND } from '../public/time.js';
@@ -73,20 +73,22 @@ test('without a sign for ten minutes it beeps, and two minutes later it stops th
   assert.equal(room.presence.stopped, undefined);
 });
 
-test('the beeps get closer, higher and louder, and the last one leaves ten seconds', () => {
+test('the warnings get closer and play the same soft note once more each time', () => {
   assert.deepEqual(
-    BEEPS.map(({ at }) => at),
-    [0, 60, 90, 110],
+    BEEPS.map(({ at, times }) => [at, times]),
+    [
+      [0, 1],
+      [60, 2],
+      [90, 3],
+      [110, 4],
+    ],
   );
   assert.equal(COUNTDOWN / SECOND - BEEPS.at(-1).at, 10);
-  for (const part of ['frequency', 'volume', 'length']) {
-    const values = BEEPS.map((beep) => beep[part]);
-    assert.deepEqual(
-      values,
-      [...new Set(values)].sort((a, b) => a - b),
-      part,
-    );
+  for (const [index, beep] of BEEPS.entries()) {
+    const next = BEEPS[index + 1]?.at ?? COUNTDOWN / SECOND;
+    assert.ok(beep.at + lasts(beep) < next - 5, 'silence before the next one, and before the tasks stop');
   }
+  assert.ok(NOTE.volume <= 0.25, 'never loud');
 });
 
 for (const second of [1, 59, 95, 119, 121]) {

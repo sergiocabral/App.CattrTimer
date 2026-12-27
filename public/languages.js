@@ -115,7 +115,7 @@ const en = {
   presenceOn: 'Check that I am here',
   presenceMinutes: 'Minutes without a sign before the first beep',
   presenceHelp:
-    'Four beeps play during two minutes, each one louder, and then the tasks started in this browser stop. Moving the mouse over this window is a sign.',
+    'A soft note plays during two minutes: once, then twice, three and four times. After that, the tasks started in this browser stop. Moving the mouse over this window is a sign.',
   testBeeps: 'Hear the beeps',
   computerGranted: 'Using any program of the computer is also a sign.',
   computerPrompt: 'With your permission, using any program of the computer is also a sign.',
@@ -264,7 +264,7 @@ const pt = {
   presenceOn: 'Conferir se eu estou aqui',
   presenceMinutes: 'Minutos sem sinal até o primeiro bip',
   presenceHelp:
-    'Quatro bips tocam durante dois minutos, cada um mais forte, e então param as tarefas iniciadas neste navegador. Passar o mouse sobre esta janela é um sinal.',
+    'Uma nota suave toca durante dois minutos: uma vez, depois duas, três e quatro. Então param as tarefas iniciadas neste navegador. Passar o mouse sobre esta janela é um sinal.',
   testBeeps: 'Ouvir os bips',
   computerGranted: 'Usar qualquer programa do computador também é um sinal.',
   computerPrompt: 'Com a sua permissão, usar qualquer programa do computador também é um sinal.',

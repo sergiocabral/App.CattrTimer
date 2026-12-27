@@ -1,28 +1,51 @@
 import { SECOND } from './time.js';
 
-/** Each beep is higher, louder and longer than the one before. `at` counts from the first one, in seconds. */
+/**
+ * The sound of the app: one soft note, like the one of a message that arrives. Each warning plays it once more than
+ * the one before, and never louder. `at` counts from the first warning, in seconds.
+ */
 export const BEEPS = [
-  { at: 0, frequency: 440, volume: 0.12, length: 0.4 },
-  { at: 60, frequency: 660, volume: 0.3, length: 0.6 },
-  { at: 90, frequency: 880, volume: 0.6, length: 0.8 },
-  { at: 110, frequency: 1320, volume: 1, length: 1.6 },
+  { at: 0, times: 1 },
+  { at: 60, times: 2 },
+  { at: 90, times: 3 },
+  { at: 110, times: 4 },
 ];
 
-/** Puts the beeps in the clock of the sound card, which a busy or hidden page does not delay. */
+/** A pure tone with a little of its octave, which begins softly and fades out by itself. */
+export const NOTE = { frequency: 660, octave: 0.2, volume: 0.2, attack: 0.012, length: 0.5 };
+
+/** From the beginning of a note to the beginning of the next one of the same warning, in seconds. */
+export const GAP = 0.26;
+
+/** Between two warnings, when the person asks to hear them all, in seconds. */
+const PAUSE = 0.55;
+
+/** How long a warning sounds, in seconds. */
+export const lasts = ({ times }) => (times - 1) * GAP + NOTE.length;
+
+/**
+ * Puts the notes in the clock of the sound card, which a busy or hidden page does not delay. Returns each `tone` with
+ * the moment it begins, in `from`.
+ */
 export function schedule(context, start, beeps = BEEPS) {
-  return beeps.map(({ at, frequency, volume, length }) => {
-    const from = start + at;
-    const tone = new OscillatorNode(context, { type: 'triangle', frequency });
-    const level = new GainNode(context, { gain: 0 });
-    level.gain.setValueAtTime(0, from);
-    level.gain.linearRampToValueAtTime(volume, from + 0.02);
-    level.gain.setValueAtTime(volume, from + length - 0.05);
-    level.gain.linearRampToValueAtTime(0, from + length);
-    tone.connect(level).connect(context.destination);
-    tone.start(from);
-    tone.stop(from + length);
-    return tone;
-  });
+  const { frequency, octave, volume, attack, length } = NOTE;
+  const periodicWave = new PeriodicWave(context, { real: [0, 0, 0], imag: [0, 1, octave] });
+  return beeps.flatMap(({ at, times }) =>
+    Array.from({ length: times }, (_, index) => {
+      const from = start + at + index * GAP;
+      const tone = new OscillatorNode(context, { type: 'custom', periodicWave, frequency });
+      const level = new GainNode(context, { gain: 0 });
+      level.gain.setValueAtTime(0, from);
+      level.gain.linearRampToValueAtTime(volume, from + attack);
+      // It fades as a bell does, and the last step to silence is too small to be heard.
+      level.gain.exponentialRampToValueAtTime(volume / 100, from + length - 0.02);
+      level.gain.linearRampToValueAtTime(0, from + length);
+      tone.connect(level).connect(context.destination);
+      tone.start(from);
+      tone.stop(from + length);
+      return { tone, from };
+    }),
+  );
 }
 
 /** The synthesizer of the browser. It only sounds after the first click or key in the page. */
@@ -53,6 +76,7 @@ export class Beeper {
   async start() {
     this.cancel();
     if (!this.#context) return;
+    this.#hush(); // The person may be hearing the warnings, from the settings.
     const turn = this.#turn;
     await this.#context.resume();
     if (turn !== this.#turn) return;
@@ -73,7 +97,7 @@ export class Beeper {
     this.#hush();
   }
 
-  /** The four beeps in a row, for the person to know them. Asked again, they begin again. */
+  /** The four warnings in a row, for the person to know them. Asked again, they begin again. */
   async test() {
     const trial = (this.#trial = Symbol('trial'));
     await this.unlock();
@@ -81,22 +105,35 @@ export class Beeper {
     this.#hush();
     await this.#context.resume();
     if (trial !== this.#trial) return;
-    const beeps = BEEPS.map((beep, index) => ({ ...beep, at: index * 1.2 }));
-    this.#tones = schedule(this.#context, this.#context.currentTime + 0.1, beeps);
-    this.#tones.at(-1).onended = () => this.#rest();
+    let at = 0;
+    const beeps = BEEPS.map((beep) => {
+      const next = { ...beep, at };
+      at += lasts(beep) + PAUSE;
+      return next;
+    });
+    const tones = (this.#tones = schedule(this.#context, this.#context.currentTime + 0.1, beeps));
+    tones.at(-1).tone.onended = () => {
+      if (this.#tones === tones) this.#tones = [];
+      this.#rest();
+    };
   }
 
+  /** What has not begun does not play. A note that is sounding fades out by itself: cut short, it would click. */
   #hush() {
-    for (const tone of this.#tones) {
+    const now = this.#context.currentTime;
+    let last;
+    for (const { tone, from } of this.#tones) {
       tone.onended = null;
-      tone.stop();
+      if (from > now) tone.stop();
+      else if (from + NOTE.length > now) last = tone;
     }
     this.#tones = [];
-    this.#rest();
+    if (last) last.onended = () => this.#rest();
+    else this.#rest();
   }
 
   /** An open sound channel keeps the computer awake. */
   #rest() {
-    if (this.#start === undefined) this.#context.suspend();
+    if (this.#start === undefined && !this.#tones.length) this.#context.suspend();
   }
 }

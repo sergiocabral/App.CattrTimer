@@ -982,7 +982,7 @@ export function suite(engine) {
       const { page, open } = await signedIn(DESKTOP, async (page) => {
         await fromNoon(page);
         await page.addInitScript(soundFollowsClock);
-        await page.addInitScript(countTones);
+        await page.addInitScript(followTones);
       });
       const other = await open();
       await ready(other);
@@ -993,8 +993,8 @@ export function suite(engine) {
       const alerts = [page, other].map((window) => window.locator('#alert'));
       await Promise.all(alerts.map((alert) => alert.getByText('Are you there?').waitFor()));
       await page.waitForTimeout(1500);
-      const tones = await Promise.all([page, other].map((window) => window.evaluate(() => window.tones)));
-      assert.deepEqual(tones.sort(), [0, 4]);
+      const tones = await Promise.all([page, other].map((window) => window.evaluate(() => window.tones())));
+      assert.deepEqual(tones.sort(), ['0 begun, 0 ahead', '0 begun, 10 ahead']);
       await moveMouse(other);
       for (const alert of alerts) await alert.waitFor({ state: 'hidden' });
     });
@@ -1086,34 +1086,47 @@ export function suite(engine) {
       const { signedIn } = await setup(t);
       const { page } = await signedIn(DESKTOP, async (page) => {
         await page.addInitScript(soundFollowsClock, 200);
-        await page.addInitScript(countTones);
+        await page.addInitScript(followTones);
       });
-      const tones = () => page.evaluate(() => window.tones);
+      const tones = () => page.evaluate(() => window.tones());
       await page.click('#open-settings');
       await page.dblclick('#test-beeps');
       await page.waitForTimeout(600);
-      assert.equal(await tones(), 4);
+      assert.equal(await tones(), '0 begun, 10 ahead');
       await page.click('#test-beeps');
       await page.waitForTimeout(600);
-      assert.equal(await tones(), 4);
+      // The note that was sounding ends by itself, and none of the others that were waiting plays.
+      assert.match(await tones(), /^[01] begun, 10 ahead$/);
     });
 
-    test('each beep sounds higher and louder than the one before', async (t) => {
+    test('every warning plays the same soft note, once more than the one before', async (t) => {
       const { device } = await setup(t);
       const { page } = await device();
       const beeps = await page.evaluate(measureBeeps);
       assert.deepEqual(
-        beeps.map(({ at }) => at),
-        [0, 60, 90, 110],
+        beeps.map(({ at, notes }) => [at, notes.length]),
+        [
+          [0, 1],
+          [60, 2],
+          [90, 3],
+          [110, 4],
+        ],
       );
-      for (const [index, beep] of beeps.entries()) {
-        assert.ok(beep.rest < 1e-4, 'silence before the next one');
-        assert.ok(beep.loudness > 0.05, 'loud enough to be heard');
-        if (!index) continue;
-        assert.ok(beep.loudness > 1.4 * beeps[index - 1].loudness, 'louder');
-        assert.ok(beep.frequency > 1.2 * beeps[index - 1].frequency, 'higher');
+      const notes = beeps.flatMap((beep) => beep.notes);
+      const [first] = notes;
+      assert.ok(first.peak > 0.1 && first.peak < 0.25, `soft, and loud enough to be heard: ${first.peak}`);
+      for (const { peak, frequency } of notes) {
+        assert.ok(Math.abs(peak - first.peak) < 0.15 * first.peak, `never louder: ${peak}`);
+        assert.ok(Math.abs(frequency - first.frequency) < 15, `never higher: ${frequency}`);
       }
-      t.diagnostic(beeps.map((b) => `${Math.round(b.frequency)} Hz ${b.loudness.toFixed(2)}`).join(', '));
+      for (const [index, { lasts, edge }] of beeps.entries()) {
+        assert.ok(
+          Math.abs(lasts - (0.5 + 0.26 * index)) < 0.03,
+          `then, silence until the next one: ${lasts}`,
+        );
+        assert.ok(edge < 0.01, `no click when it begins or ends: ${edge}`);
+      }
+      t.diagnostic(`${Math.round(first.frequency)} Hz, peak ${first.peak.toFixed(3)}`);
     });
   });
 }
@@ -1224,41 +1237,64 @@ function withoutSound() {
   AudioContext.prototype.resume = () => new Promise(() => {});
 }
 
-/** The beeps that are going to sound. With two windows, the one that gives way cancels its own before the first. */
-function countTones() {
-  window.tones = 0;
+/**
+ * Follows the notes that the app puts in the sound card. `tones()` tells how many had begun and how many were still
+ * ahead when the app last touched the sound. A window that gives way to another cancels its own before the first.
+ */
+function followTones() {
+  const tones = [];
+  let touched = 0;
   window.OscillatorNode = class extends OscillatorNode {
-    constructor(...options) {
-      super(...options);
-      window.tones += 1;
+    start(when) {
+      super.start(when);
+      tones.push(this);
+      this.from = when;
+      touched = this.context.currentTime;
     }
 
     stop(when) {
       super.stop(when);
-      if (when === undefined) window.tones -= 1;
+      if (when !== undefined) return;
+      this.cancelled = true;
+      touched = this.context.currentTime;
     }
+  };
+  window.tones = () => {
+    const left = tones.filter(({ cancelled }) => !cancelled);
+    const ahead = left.filter(({ from }) => from > touched).length;
+    return `${left.length - ahead} begun, ${ahead} ahead`;
   };
 }
 
+/** Plays the warnings into a recording and tells of each one: its notes, the silence after it and any click. */
 async function measureBeeps() {
   const { BEEPS, schedule } = await import('/beeper.js');
   const rate = 8000;
   const context = new OfflineAudioContext(1, 115 * rate, rate);
   schedule(context, 0);
   const sound = (await context.startRendering()).getChannelData(0);
-  const part = (from, to) => sound.slice(from * rate, to * rate);
-  const loudness = (samples) =>
-    Math.sqrt(samples.reduce((sum, value) => sum + value ** 2, 0) / samples.length);
-  return BEEPS.map(({ at, length }, index) => {
-    const beep = part(at + 0.05, at + length - 0.05);
-    let crossings = 0;
-    for (let i = 1; i < beep.length; i += 1) if (beep[i - 1] < 0 && beep[i] >= 0) crossings += 1;
-    const rest = part(at + length, BEEPS[index + 1]?.at ?? 115);
-    return {
-      at,
-      loudness: loudness(beep),
-      frequency: (crossings * rate) / beep.length,
-      rest: loudness(rest),
-    };
+  const part = (from, to) => sound.slice(Math.round(from * rate), Math.round(to * rate));
+  const peak = (samples) => samples.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+  const loudest = peak(sound);
+  return BEEPS.map(({ at }, index) => {
+    const until = BEEPS[index + 1]?.at ?? 115;
+    // A note begins where the sound, in pieces of 20 ms, goes from less than half to most of its strength.
+    const pieces = Array.from({ length: Math.min(until - at, 5) * 50 }, (_, piece) =>
+      peak(part(at + piece / 50, at + (piece + 1) / 50)),
+    );
+    const begins = pieces.flatMap((level, piece) =>
+      level > 0.75 * loudest && (pieces[piece - 1] ?? 0) < 0.5 * loudest ? [at + piece / 50] : [],
+    );
+    const notes = begins.map((from) => {
+      const start = part(from, from + 0.1);
+      let crossings = 0;
+      for (let i = 1; i < start.length; i += 1) if (start[i - 1] < 0 && start[i] >= 0) crossings += 1;
+      return { peak: peak(start), frequency: (crossings * rate) / start.length };
+    });
+    // A sound that begins or ends away from zero is heard as a click.
+    const heard = [...part(at, until)].map(Math.abs).map((level) => level > 1e-6);
+    const [begin, end] = [heard.indexOf(true), heard.lastIndexOf(true)];
+    const edge = Math.max(Math.abs(sound[at * rate + begin]), Math.abs(sound[at * rate + end]));
+    return { at, notes, edge, lasts: (end - begin) / rate };
   });
 }

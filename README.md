@@ -72,7 +72,7 @@ To create a project, or to change, close or share a task, use the Cattr panel.
 
 ## Are you there?
 
-On a computer, the app checks that you did not leave the tasks running. After 10 minutes without a sign it beeps, and beeps again after 1 minute, 30 seconds and 20 seconds, each time higher and louder. Ten seconds after the last beep, the tasks stop with the time up to that moment. When you return, one click starts them again, from then on or without losing the time in between.
+On a computer, the app checks that you did not leave the tasks running. After 10 minutes without a sign it plays a soft note, and plays it again after 1 minute, 30 seconds and 20 seconds: twice, three and four times in a row, never louder. Ten seconds after the last warning, the tasks stop with the time up to that moment. When you return, one click starts them again, from then on or without losing the time in between.
 
 - Moving the mouse over the window, clicking, scrolling or typing in it is a sign, and cancels the beeps.
 - In Chrome and Edge, with your permission, using any other program is a sign too. The browser only offers this on `localhost` and on pages with https.
