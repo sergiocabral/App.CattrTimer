@@ -46,11 +46,13 @@ test('every file that the page needs is there', async (t) => {
   assert.ok(paths.size > 24, [...paths].join());
 });
 
-test('the browser runs only what comes from the app and always checks for a new version', async (t) => {
+test('the browser runs only what comes from the app and always checks for a new version, also behind Cloudflare', async (t) => {
   const { url } = await serve(t);
   const response = await fetch(url);
   assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
-  assert.equal(response.headers.get('cache-control'), 'no-cache');
+  assert.equal(response.headers.get('cache-control'), 'private, no-cache, no-transform');
+  const script = await fetch(`${url}/app.js`);
+  assert.equal(script.headers.get('cache-control'), 'private, no-cache');
   assert.match(response.headers.get('content-security-policy'), /default-src 'none'; script-src 'self';/);
   const etag = response.headers.get('etag');
   for (const [known, status] of [

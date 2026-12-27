@@ -18,8 +18,9 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 const HEADERS = {
-  // The browser asks every time, and gets the file again only if it changed.
-  'cache-control': 'no-cache',
+  // The browser asks every time, and gets the file again only if it changed. Without `private`, Cloudflare tells it to
+  // keep the scripts for some hours, and after an update the page would have new files together with old ones.
+  'cache-control': 'private, no-cache',
   'content-security-policy': [
     "default-src 'none'",
     "script-src 'self'",
@@ -49,8 +50,11 @@ export function createApp({ cattr } = {}) {
     const path = name.replaceAll('\\', '/');
     if (extname(path) in TYPES) add(`/${path}`, readFileSync(new URL(path, PUBLIC)));
   }
+  // Cloudflare may also add a script of its own to the page, which the policy above refuses with an error.
+  const page = files.get('/index.html');
+  page.headers['cache-control'] += ', no-transform';
+  files.set('/', page);
   add('/config.json', Buffer.from(JSON.stringify({ version, server: cattr })));
-  files.set('/', files.get('/index.html'));
 
   return createServer((request, response) => {
     const file = files.get(request.url.split('?')[0]);
