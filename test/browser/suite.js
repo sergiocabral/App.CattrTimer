@@ -909,13 +909,23 @@ export function suite(engine) {
       await page.clock.fastForward(60 * MINUTE);
       const alert = page.locator('#alert');
       await alert.getByText('Were you working?').waitFor();
+      // The first moment of the window goes on for as long as the test needs.
+      const actions = alert.locator('.actions');
+      await actions.evaluate((element) => {
+        element.style.animation = 'none';
+        element.getAnimations();
+        element.style.animation = '';
+        element.getAnimations()[0].pause();
+      });
       const stop = alert.getByRole('button', { name: /^Stop at/ });
       const { x, y, width, height } = await stop.boundingBox();
-      await page.mouse.click(x + width / 2, y + height / 2);
+      const click = () => page.mouse.click(x + width / 2, y + height / 2);
+      await click();
       for (const key of ['Enter', 'Space']) await page.keyboard.press(key);
       await page.waitForTimeout(1000);
       assert.equal(await alert.isVisible(), true);
-      await stop.press('Enter');
+      await actions.evaluate((element) => element.getAnimations()[0].finish());
+      await click();
       await page.locator('#count').filter({ hasText: 'Nothing running' }).waitFor();
     });
 
