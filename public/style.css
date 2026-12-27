@@ -389,13 +389,16 @@ noscript,
 
 .tabs {
   display: flex;
+  gap: 4px;
   align-items: center;
   justify-content: space-between;
   padding: 0 10px 0 6px;
 }
 
+/* The tabs keep their size, and what is beside them takes the room that is left. */
 .tabs fieldset {
   display: flex;
+  flex: none;
 }
 
 .tabs fieldset label,
@@ -732,7 +735,7 @@ button[aria-busy='true'] {
 .filter {
   position: relative;
   display: flex;
-  flex: 0 1 auto;
+  flex: 0 1 15em;
   min-width: 42px;
   margin-left: auto;
   color: var(--soft);
@@ -748,6 +751,7 @@ button[aria-busy='true'] {
 }
 
 .filter select {
+  width: 100%;
   min-width: 0;
   min-height: 36px;
   padding-left: 36px;
@@ -756,7 +760,10 @@ button[aria-busy='true'] {
   font-size: 0.875rem;
 }
 
-.filter.chosen,
+.filter.chosen {
+  color: var(--blue-text);
+}
+
 .filter.chosen select {
   border-color: var(--blue-line);
   background-color: var(--blue-pale);

@@ -975,6 +975,13 @@ export function suite(engine) {
         ]) {
           if (dialog === '#new-task') {
             await page.click('#swap');
+            const apart = await page.evaluate(() => {
+              const [tabs, filter] = ['#task-tabs', '.filter'].map((place) =>
+                document.querySelector(place).getBoundingClientRect(),
+              );
+              return tabs.right <= filter.left;
+            });
+            assert.equal(apart, true, `the filter is not over the tabs at ${size}`);
             for (const place of ['#task-filter', '#refresh-all', '#managed li:last-child .act']) {
               await page.locator(place).click({ trial: true });
             }
