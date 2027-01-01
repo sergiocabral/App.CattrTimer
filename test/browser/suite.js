@@ -1270,17 +1270,35 @@ export function suite(engine) {
       ]);
       await undo();
 
-      // Any other day.
+      // Any other day. The shortcuts and the calendar always agree, and the rest of the window stays where it is.
       await open('Read the server logs');
-      await form.getByRole('radio', { name: 'Yesterday' }).check();
-      await form.getByRole('radio', { name: 'Another' }).check();
       const date = form.locator('[name=date]');
-      assert.equal(await date.inputValue(), dayOf(yesterday));
-      await date.fill('');
+      const chosen = async () => [
+        await date.inputValue(),
+        ...(await form.locator('[name=day]:checked').evaluateAll((all) => all.map(({ value }) => value))),
+      ];
+      const hours = await form.locator('.pair').boundingBox();
+      assert.deepEqual(await chosen(), [dayOf(today), 'today']);
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      assert.deepEqual(await chosen(), [dayOf(yesterday), 'yesterday']);
+      await date.fill(dayOf(today));
+      assert.deepEqual(await chosen(), [dayOf(today), 'today']);
+      await press('+15 min');
+      await date.fill(dayOf(yesterday));
+      await press('+15 min');
+      assert.match(await seen.innerText(), /^30 min, yesterday, from 11:45\sAM to 12:15\sPM\.$/);
+      for (const unfinished of ['', '0202-03-05']) {
+        await date.fill(unfinished);
+        await seen.getByText('Which day?').waitFor();
+        assert.deepEqual(await chosen(), [unfinished]);
+      }
       await start.fill('08:00');
-      await press('+1 h');
-      await seen.getByText('Which day?').waitFor();
+      await start.press('Enter');
+      assert.equal(await page.evaluate(() => document.activeElement.name), 'date');
+      await end.fill('09:00');
       await date.fill('2026-03-05');
+      assert.deepEqual(await chosen(), ['2026-03-05']);
+      assert.deepEqual(await form.locator('.pair').boundingBox(), hours);
       assert.match(await seen.innerText(), /^1 h, Thu, Mar 5.*, from 8:00\sAM to 9:00\sAM\.$/);
       await press('Add');
       await notice.waitFor();

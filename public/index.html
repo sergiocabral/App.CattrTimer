@@ -373,7 +373,7 @@
             <span class="name"></span>
             <span class="project"><i></i><span></span></span>
           </div>
-          <div class="line">
+          <div class="day">
             <div class="choice" role="radiogroup" data-label="whichDay">
               <label>
                 <input type="radio" name="day" value="today" autocomplete="off" />
@@ -383,12 +383,8 @@
                 <input type="radio" name="day" value="yesterday" autocomplete="off" />
                 <span data-text="dayYesterday"></span>
               </label>
-              <label>
-                <input type="radio" name="day" value="other" autocomplete="off" />
-                <span data-text="dayOther"></span>
-              </label>
             </div>
-            <input name="date" type="date" data-label="whichDay" autocomplete="off" />
+            <input name="date" type="date" min="2000-01-01" data-label="whichDay" autocomplete="off" />
           </div>
           <div class="pair">
             <div class="field">

@@ -40,9 +40,8 @@ export function addTimeForm({ tracker, done }) {
   const [whole, onlyFree] = dialog.querySelectorAll('button[value]');
 
   let task;
-  /** The midnight of the chosen day, and whether the person chose it in the calendar. */
+  /** The midnight of the chosen day. */
   let day;
-  let other;
   /** The minutes of the day when the time starts and ends. */
   let start;
   let end;
@@ -54,6 +53,14 @@ export function addTimeForm({ tracker, done }) {
   let taken;
   let asked;
   let reading;
+
+  /** The day of the calendar, if it has one. While its year is being typed, it is one of many centuries ago. */
+  const dated = () => (fields.date.validity.rangeUnderflow ? undefined : startOf(fields.date.value));
+
+  function goTo(midnight) {
+    day = midnight;
+    fields.date.value = dayOf(day);
+  }
 
   const length = () =>
     start === undefined || end === undefined ? undefined : (end - start + DAY_MINUTES) % DAY_MINUTES;
@@ -80,14 +87,15 @@ export function addTimeForm({ tracker, done }) {
     const long = Math.min(Math.max((length() ?? 0) + minutes, 0), DAY_MINUTES - 1);
     if (loose) {
       const from = loose - long * MINUTE;
-      [day, start, end] = [startOfDay(from), minuteOf(from), minuteOf(loose)];
+      goTo(startOfDay(from));
+      [start, end] = [minuteOf(from), minuteOf(loose)];
     } else end = (start + long) % DAY_MINUTES;
   }
 
   /** What the fields ask for: the `pieces` that go in, or why nothing does. */
   function look() {
     const now = Date.now();
-    if (!fields.date.hidden && !fields.date.value) return { hint: text.askDay };
+    if (!dated()) return { hint: text.askDay };
     if (start === undefined) return { hint: day === startOfDay(now) ? text.askStartToday : text.askStart };
     if (!length()) return { hint: text.askEnd };
     const nextDay = end < start;
@@ -144,18 +152,16 @@ export function addTimeForm({ tracker, done }) {
   function show() {
     const now = Date.now();
     const today = startOfDay(now);
-    const place = { [today]: 'today', [startOfDay(now, -1)]: 'yesterday' }[day];
     if (asked !== day) read();
-    fields.day.value = other ? 'other' : (place ?? 'other');
-    fields.date.hidden = fields.day.value !== 'other';
     fields.date.max = dayOf(today);
+    const place = { [today]: 'today', [startOfDay(now, -1)]: 'yesterday' }[dated()];
+    for (const shortcut of fields.day) shortcut.checked = shortcut.value === place;
     for (const [field, value] of [
-      [fields.date, dayOf(day)],
       [fields.start, toValue(start)],
       [fields.end, toValue(end)],
     ]) {
       // Who is in the middle of writing an hour does not lose what is there.
-      if (field.value !== value && !(field === fields.date && !field.value)) field.value = value;
+      if (field.value !== value) field.value = value;
     }
     untilNow.disabled = day !== today && !(start !== undefined && now - timeAt(day, start) < DAY);
     const result = look();
@@ -183,8 +189,7 @@ export function addTimeForm({ tracker, done }) {
 
   function open(wanted) {
     task = wanted;
-    day = startOfDay(Date.now());
-    other = false;
+    goTo(startOfDay(Date.now()));
     start = end = kept = loose = asked = undefined;
     error.textContent = '';
     fields.start.value = fields.end.value = '';
@@ -199,20 +204,12 @@ export function addTimeForm({ tracker, done }) {
     error.textContent = '';
     if (target === fields.start) moveStart(toMinutes(target.value));
     else if (target === fields.end) [end, loose] = [toMinutes(target.value)];
-    else if (target === fields.date) day = startOf(target.value) ?? day;
     else {
-      other = target.value === 'other';
       loose = undefined;
-      if (other) fields.date.value = dayOf(day);
-      else day = startOfDay(Date.now(), target.value === 'today' ? 0 : -1);
+      if (target === fields.date) day = dated() ?? day;
+      else goTo(startOfDay(Date.now(), target.value === 'today' ? 0 : -1));
     }
     show();
-    if (target.value === 'other') {
-      fields.date.focus();
-      try {
-        fields.date.showPicker();
-      } catch {} // This browser only opens it with a click in the field.
-    }
   };
 
   $('.steps', dialog).onclick = ({ target }) => {
@@ -235,7 +232,7 @@ export function addTimeForm({ tracker, done }) {
       await reading;
       const { pieces, free, clashes } = look();
       show();
-      if (!pieces) return (start === undefined ? fields.start : fields.end).focus();
+      if (!pieces) return (dated() ? (start === undefined ? fields.start : fields.end) : fields.date).focus();
       if (clashes.size && !warned) return; // They have just shown up, and the person decides first.
       const wanted = event.submitter === onlyFree ? free : pieces;
       const undo = await tracker.addTime(mine.id, wanted);
