@@ -11,6 +11,12 @@ export function startOfDay(time, daysLater = 0) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + daysLater).getTime();
 }
 
+/** The midnight that starts the month of `time`, or the one some months later. */
+export function startOfMonth(time, monthsLater = 0) {
+  const date = new Date(time);
+  return new Date(date.getFullYear(), date.getMonth() + monthsLater, 1).getTime();
+}
+
 /** The moment when a day has so many minutes in its clocks. */
 export function timeAt(day, minutes) {
   const date = new Date(day);

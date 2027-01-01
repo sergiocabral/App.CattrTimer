@@ -1,4 +1,5 @@
-import { $, buttons, byProject, label, placeAfter, tagOf, text, when, write } from './dom.js';
+import { tagOf } from './colors.js';
+import { $, buttons, byProject, label, placeAfter, text, when, write } from './dom.js';
 import { DAY, SECOND, clock } from './time.js';
 import { hasWords, wordsOf as toWords } from './words.js';
 

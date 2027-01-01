@@ -209,10 +209,21 @@ export class Cattr {
     }
   }
 
+  #listById(ids) {
+    return this.#call('tasks/list', { where: { id: ['in', ids] }, with: ['project', 'can'] });
+  }
+
   /** Any tasks that the user may see, open or not. */
   async tasksById(ids) {
-    const query = { where: { id: ['in', ids] }, with: ['project', 'can'] };
-    return (await this.#call('tasks/list', query)).map(toTask);
+    return (await this.#listById(ids)).map(toTask);
+  }
+
+  /** The same, each one with its description. */
+  async describedTasks(ids) {
+    return (await this.#listById(ids)).map((task) => ({
+      ...toTask(task),
+      description: task.description ?? '',
+    }));
   }
 
   /** The projects where a task may be created. Cattr hides the ones that the user does not take part in. */

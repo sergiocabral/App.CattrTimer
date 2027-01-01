@@ -23,7 +23,7 @@ Open [http://localhost:3000](http://localhost:3000) and sign in with the address
 - The button at the bottom stops them all, and for 20 seconds one click starts them again.
 - The tabs show all the tasks, the recent ones or only what is running. The recent ones are the last five open tasks that you used and everything from the last 24 hours. The search looks in all of them.
 - The filter leaves one project, or a group of projects with all that is inside it, and goes with you from one view to the other. What is running stays in sight anyway.
-- The switch beside the search, with a clock and a list, leads to the view of the tasks: there you close, reopen, edit and create them. It leads back too, and so does `Esc`.
+- The switch at the top goes from the timer to the tasks, where you close, reopen, edit and create them, and to the report of your hours. `Esc` goes back to the timer.
 - The star keeps a task at the top of the list. The others come by project and by name.
 - Beside the star, one button writes a note in the task and the other adds time that nobody counted.
 - The button with the arrow opens the app in a small window. Chrome and Edge can also install it.
@@ -90,6 +90,23 @@ The app does not repeat a task. If you already have one with the same name in th
 
 Cattr only lets who manages the project, or the whole server, close and edit its tasks. For the others the buttons say so. To create a project, or to delete or share a task, use the Cattr panel: there, deleting a task deletes its time too.
 
+## The report of your hours
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/report-dark.png">
+  <img src="./docs/report.png" width="440" alt="The report of a month: a chart with the hours of each project, and under it each task with its hours and its notes">
+</picture>
+
+The third view adds up your hours today, in this month, in the last one or between the days that you choose, for you to send to who has to see them. The chart compares the projects or, with only one project, its tasks. Under it there is each task, closed or not, with its time and its description. The filter leaves one project or one group.
+
+- The minutes are rounded in each task, and the totals add up what is there.
+- What is running counts until the last reading, and the report tells until when it goes.
+- A note with a day is only in the reports that have that day. The rest of the description is always there.
+- Each task counts its own time. If some of them ran at the same time, the report says it, because then a day may have more than 24 hours.
+- The remark is a text of yours that goes in the report, such as who worked in these hours. The browser keeps it for the next ones.
+
+To send it, take a picture of the whole page, which scrolls with nothing over it. The button prints it or saves it as a PDF, and only the report goes there.
+
 ## How it works
 
 - **Starting** a task stores a mark in Cattr: a record of one second, right before the click, with 100% of mouse and keyboard and no overall activity. A task with a mark is running. That is how your devices see each other without another server between them.
@@ -112,15 +129,15 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 
 ## What it keeps
 
-| What                                      | Where                                                           |
-| ----------------------------------------- | --------------------------------------------------------------- |
-| Server address, e-mail and settings       | In your browser                                                 |
-| Access to Cattr, received at the sign-in  | In your browser, until you sign out                             |
-| A copy of your tasks and of recent hours  | In your browser, until you sign out                             |
-| Clicks that Cattr has not received yet    | In your browser, until it does                                  |
-| Password                                  | In the password manager of the browser, if you accept its offer |
-| Running tasks and records                 | In Cattr                                                        |
-| Anything on the server that runs this app | Nothing. It only delivers the pages.                            |
+| What                                                          | Where                                                           |
+| ------------------------------------------------------------- | --------------------------------------------------------------- |
+| Server address, e-mail, settings and the remark of the report | In your browser                                                 |
+| Access to Cattr, received at the sign-in                      | In your browser, until you sign out                             |
+| A copy of your tasks and of recent hours                      | In your browser, until you sign out                             |
+| Clicks that Cattr has not received yet                        | In your browser, until it does                                  |
+| Password                                                      | In the password manager of the browser, if you accept its offer |
+| Running tasks and records                                     | In Cattr                                                        |
+| Anything on the server that runs this app                     | Nothing. It only delivers the pages.                            |
 
 ## Limits
 

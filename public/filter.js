@@ -86,6 +86,11 @@ export function projectFilter({ tracker, store, closed, change }) {
       return tracker.projects.filter(({ group }) => inside.has(group)).map(({ id }) => id);
     },
 
+    /** What was chosen, if it is not everything. */
+    get name() {
+      return chosen()?.name;
+    },
+
     clear: () => choose(undefined),
 
     show() {

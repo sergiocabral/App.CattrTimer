@@ -58,6 +58,12 @@
       <symbol id="icon-tasks" viewBox="0 0 24 24">
         <path d="m3.5 7 1.8 1.8L8.8 5.2M12.5 7H20M3.5 16.5l1.8 1.8 3.5-3.6M12.5 16.5H20" />
       </symbol>
+      <symbol id="icon-report" viewBox="0 0 24 24">
+        <path d="M11 4.5a8 8 0 1 0 8.5 8.5H11zM15 3.5a7.5 7.5 0 0 1 5.5 5.5H15z" />
+      </symbol>
+      <symbol id="icon-print" viewBox="0 0 24 24">
+        <path d="M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z" />
+      </symbol>
       <symbol id="icon-edit" viewBox="0 0 24 24">
         <path d="M4 20h4L19.5 8.5l-4-4L4 16zM13 7l4 4" />
       </symbol>
@@ -152,10 +158,18 @@
                   enterkeyhint="search"
                 />
               </div>
-              <button id="swap" class="swap" type="button">
-                <svg><use href="#icon-timer" /></svg>
-                <svg><use href="#icon-tasks" /></svg>
-              </button>
+              <p class="of-report" data-text="report"></p>
+              <div id="views" role="group" data-label="whichView">
+                <button type="button" value="timer" data-label="toTimer">
+                  <svg><use href="#icon-timer" /></svg>
+                </button>
+                <button type="button" value="tasks" data-label="toTasks">
+                  <svg><use href="#icon-tasks" /></svg>
+                </button>
+                <button type="button" value="report" data-label="toReport">
+                  <svg><use href="#icon-report" /></svg>
+                </button>
+              </div>
               <button id="open-window" class="round" type="button" data-label="window" hidden>
                 <svg><use href="#icon-window" /></svg>
               </button>
@@ -190,6 +204,25 @@
                   <span data-text="tabClosed"></span>
                 </label>
               </fieldset>
+              <fieldset id="report-tabs" class="of-report">
+                <legend class="unseen" data-text="whichPeriod"></legend>
+                <label>
+                  <input type="radio" name="report-tab" value="today" autocomplete="off" />
+                  <span data-text="dayToday"></span>
+                </label>
+                <label>
+                  <input type="radio" name="report-tab" value="month" autocomplete="off" />
+                  <span data-text="thisMonth"></span>
+                </label>
+                <label>
+                  <input type="radio" name="report-tab" value="last" autocomplete="off" />
+                  <span data-text="lastMonth"></span>
+                </label>
+                <label>
+                  <input type="radio" name="report-tab" value="custom" autocomplete="off" />
+                  <span data-text="otherDays"></span>
+                </label>
+              </fieldset>
               <label class="filter">
                 <svg><use href="#icon-filter" /></svg>
                 <select id="task-filter" autocomplete="off" data-label="filterProject"></select>
@@ -198,11 +231,33 @@
                 <svg><use href="#icon-refresh" /></svg>
               </button>
             </div>
+            <div class="tools of-report">
+              <div id="report-days" class="pair" hidden>
+                <div class="field">
+                  <label for="first-day" data-text="firstDay"></label>
+                  <input id="first-day" type="date" min="2000-01-01" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="last-day" data-text="lastDay"></label>
+                  <input id="last-day" type="date" min="2000-01-01" autocomplete="off" />
+                </div>
+              </div>
+              <details>
+                <summary data-text="remark"></summary>
+                <textarea id="report-remark" rows="3" data-hint="remarkHint" autocomplete="off"></textarea>
+              </details>
+              <button id="print-report" type="button">
+                <svg><use href="#icon-print" /></svg>
+                <span data-text="printIt"></span>
+              </button>
+            </div>
           </header>
           <ul id="tasks" class="rows"></ul>
           <div id="empty" class="empty" role="status"></div>
           <ul id="managed" class="rows"></ul>
           <div id="managed-empty" class="empty" role="status"></div>
+          <div id="report-state" class="empty of-report" role="status"></div>
+          <article id="report" class="of-report" hidden></article>
         </div>
         <div id="notices" role="status"></div>
         <footer>

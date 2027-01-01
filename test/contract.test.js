@@ -272,6 +272,7 @@ test('a new task is open, belongs to the user and accepts records', async () => 
     stored,
   );
   assert.deepEqual(await cattr.tasksById([id]), [stored]);
+  assert.deepEqual(await cattr.describedTasks([id]), [{ ...stored, description: 'One line\nand another' }]);
   const mark = await cattr.mark(id, at(3000));
   await cattr.remove(mark.id);
 

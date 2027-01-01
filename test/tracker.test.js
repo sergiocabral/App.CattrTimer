@@ -1102,6 +1102,67 @@ test('what the person already has in a day comes with the names of the tasks', a
   await assert.rejects(tracker.taken(at(0), at(1)), { kind: 'offline' });
 });
 
+test('the hours of a period come with their tasks, and what is running goes until now', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  const at = (minutes) => clock.zero + minutes * 60 * SECOND;
+  cattr.tasks[5].description = '- 2026-05-11: Once more';
+  cattr.records.push({ id: 90, task_id: 6, user_id: 2, from: at(-3000), to: at(-2990) });
+  cattr.records.push({ id: 91, task_id: 6, user_id: 3, from: at(-3000), to: at(-2990) });
+  const worked = async (from, to) => {
+    const { records, tasks, at: until } = await tracker.worked(at(from), at(to));
+    const pieces = records.filter((record) => record.to - record.from > SECOND);
+    return {
+      records: pieces.map(({ taskId, from: start, to: end }) => [
+        taskId,
+        (start - clock.zero) / 60_000,
+        (end - clock.zero) / 60_000,
+      ]),
+      tasks: tasks.map(({ name, project, description }) => [name, project, description]),
+      until: (until - clock.zero) / 60_000,
+    };
+  };
+  const closed = ['Old closed task', 'Internal tools', '- 2026-05-11: Once more'];
+  assert.deepEqual(await worked(-3010, -2000), { records: [[6, -3000, -2990]], tasks: [closed], until: 0 });
+  assert.deepEqual(await worked(-2000, -1000), { records: [], tasks: [], until: 0 });
+  assert.deepEqual(await worked(-2990, -2000), { records: [], tasks: [], until: 0 }, 'it ended there');
+
+  await tracker.start(2);
+  clock.pass(600);
+  const running = [['Write the API tests', 'Website', '']];
+  assert.deepEqual(await worked(-5, 1000), { records: [[2, 0, 10]], tasks: running, until: 10 });
+  assert.deepEqual((await worked(-5, 0)).records, [], 'it began there');
+});
+
+test('a task that another device stops in the middle of a report counts once', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  await browser.tracker.start(1);
+  clock.pass(600);
+  cattr.trouble = (path, body) => {
+    if (path !== 'time-intervals/list' || !body.where.end_at) return;
+    cattr.trouble = () => undefined;
+    cattr.records.push({ id: 90, task_id: 1, user_id: 2, from: clock.zero, to: clock.time });
+  };
+  const { records } = await browser.tracker.worked(clock.zero - 60 * SECOND, clock.time + 60 * SECOND);
+  const times = records.filter(({ from, to }) => to - from > SECOND);
+  assert.deepEqual(
+    times.map(({ from, to }) => [from, to]),
+    [[clock.zero, clock.time]],
+  );
+});
+
+test('without an answer, or with a click on its way, there is no report', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const worked = () => browser.tracker.worked(clock.zero - 60 * SECOND, clock.time + 60 * SECOND);
+  cattr.trouble = (path) => (path === 'time-intervals/create' ? 500 : undefined);
+  await browser.tracker.start(1);
+  await assert.rejects(worked(), { kind: 'offline' });
+  cattr.trouble = () => 'drop';
+  await assert.rejects(worked(), { kind: 'offline' });
+  cattr.trouble = () => undefined;
+  assert.ok((await worked()).records.length);
+});
+
 test('on a server with one task at a time, the time by hand leaves the other task alone', async (t) => {
   const { cattr, clock, browser } = await setup(t, { simultaneous: false });
   const at = (minutes) => clock.zero + minutes * 60 * SECOND;

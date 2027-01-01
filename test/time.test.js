@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clock, dayOf, freeIn, span, splitByDay, startOf, startOfDay, subtract } from '../public/time.js';
+import {
+  clock,
+  dayOf,
+  freeIn,
+  span,
+  splitByDay,
+  startOf,
+  startOfDay,
+  startOfMonth,
+  subtract,
+} from '../public/time.js';
 
 const at = (day, hour, minute = 0, second = 0) => new Date(2026, 4, day, hour, minute, second).getTime();
 
@@ -70,6 +80,15 @@ test('a day is written as the computer orders it, and read back', () => {
   for (const time of [at(12, 0), at(12, 23, 59, 59)]) assert.equal(dayOf(time), '2026-05-12');
   assert.equal(startOf('2026-05-12'), at(12, 0));
   for (const nothing of ['', '2026-05']) assert.equal(startOf(nothing), undefined);
+});
+
+test('a month begins in its first day, and the one before or after it may be in another year', () => {
+  const first = (year, month) => new Date(year, month - 1, 1).getTime();
+  assert.equal(startOfMonth(at(31, 23, 59, 59)), first(2026, 5));
+  assert.equal(startOfMonth(first(2026, 5)), first(2026, 5));
+  const end = new Date(2027, 0, 31, 12).getTime();
+  assert.equal(startOfMonth(end, 1), first(2027, 2), 'February has no day 31');
+  assert.equal(startOfMonth(end, -1), first(2026, 12));
 });
 
 test('minutes are told in hours when there is one', () => {

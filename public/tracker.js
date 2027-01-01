@@ -364,6 +364,29 @@ export class Tracker extends EventTarget {
     };
   }
 
+  /**
+   * What the person did between two moments: the `records`, where what is running goes until now, which is `at`, and
+   * the `tasks` that they are about, with their descriptions.
+   */
+  async worked(from, to) {
+    // Without a click that is still on its way, the hours would be wrong.
+    if (!(await this.sync()) || this.waiting) throw new CattrError('offline');
+    const at = toSecond(this.#now());
+    const { running } = this.state();
+    const stored = await this.#insist(() => this.#cattr.records(from, to));
+    // Another device may have stopped a task a moment ago.
+    const isOver = ([taskId, { startedAt }]) =>
+      stored.some((record) => record.taskId === taskId && record.from === startedAt);
+    const going = [...running].filter((run) => !isOver(run));
+    const records = [
+      ...stored,
+      ...going.map(([taskId, { startedAt }]) => ({ taskId, from: startedAt, to: at })),
+    ].filter((record) => record.from < to && record.to > from);
+    const ids = [...new Set(records.map(({ taskId }) => taskId))];
+    const tasks = ids.length ? await this.#insist(() => this.#cattr.describedTasks(ids)) : [];
+    return { records, tasks, at };
+  }
+
   /** Puts a task in the list of the open ones. */
   #open({ id, name, project, projectId, locked }) {
     const others = this.others.filter((one) => one.id !== id);

@@ -48,7 +48,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
      * and the code. `page` is what a proxy shows with Cattr down.
      */
     trouble: () => undefined,
-    /** Receives the path. The answer, which is ready by then, waits for the promise that it returns. */
+    /** Receives the path and the body. The answer, which is ready by then, waits for the promise that it returns. */
     hold: () => undefined,
     /** The records of a user, without the removed ones, as `[task, from, to]` in seconds since `zero`. */
     history: (zero, userId = 2) =>
@@ -311,7 +311,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
     }
     const result = routes[path]?.(body, userId, token, trouble) ?? [404, { code: 'http.request.not_found' }];
     if (trouble === 'lose') return request.socket.destroy();
-    await cattr.hold(path);
+    await cattr.hold(path, body);
     answer(result);
   });
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));

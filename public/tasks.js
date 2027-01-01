@@ -1,4 +1,5 @@
-import { $, buttons, byProject, label, placeAfter, tabNow, tagOf, text, write } from './dom.js';
+import { tagOf } from './colors.js';
+import { $, buttons, byProject, label, placeAfter, tabNow, text, write } from './dom.js';
 import { hasWords, wordsOf } from './words.js';
 
 /** For this long after the last touch in the list, its rows stay where they are, or the next click would miss. */

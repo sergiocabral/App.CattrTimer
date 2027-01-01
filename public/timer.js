@@ -12,6 +12,7 @@ import { newTaskForm } from './new-task.js';
 import { noteForm } from './note.js';
 import { showNotices } from './notices.js';
 import { Presence } from './presence.js';
+import { reportPage } from './report-page.js';
 import { settingsPage } from './settings.js';
 import { taskManager } from './tasks.js';
 import { MINUTE, SECOND, clock } from './time.js';
@@ -52,7 +53,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   let loading;
   let stopped;
   let badge = 0;
-  /** The view on the screen: the `timer` or the `tasks`. */
+  /** The view on the screen: the `timer`, the `tasks` or the `report`. */
   let view = 'timer';
   /** A message that goes away by itself. */
   let said;
@@ -79,7 +80,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     store,
     closed,
     change() {
-      (view === 'timer' ? list : manager).rearrange();
+      views[view].rearrange();
       $('#view').scrollTop = 0;
     },
   });
@@ -113,11 +114,18 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     close: closeTask,
     reopen: reopenTask,
     refuse: () => tell(text.mayNotChange, [], true),
-    leave() {
-      setView('timer');
-      $('#swap').focus();
-    },
+    leave: goBack,
   });
+  const report = reportPage({
+    tracker,
+    filter,
+    store,
+    person: session.user.name,
+    on: () => view === 'report',
+    change: () => show(),
+    leave: goBack,
+  });
+  const views = { timer: list, tasks: manager, report };
   const newTask = newTaskForm({
     tracker,
     store,
@@ -258,11 +266,23 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   function setView(next) {
     view = next;
     $('#timer').dataset.view = view;
-    label($('#swap'), view === 'timer' ? text.toTasks : text.toTimer);
+    for (const button of $('#views').children) button.ariaCurrent = String(button.value === view);
     $('#view').scrollTop = 0;
-    if (view === 'tasks') manager.enter();
-    else list.rearrange();
+    scrollTo(0, 0); // The report is the only one that scrolls the whole page.
+    if (view === 'timer') list.rearrange();
+    else views[view].enter();
     show();
+  }
+
+  /** In a tiny window only the button of the next view is there. */
+  function focusSwitch() {
+    const places = [...$('#views').children].filter((button) => button.offsetParent);
+    (places.find((button) => button.value === view) ?? places[0]).focus();
+  }
+
+  function goBack() {
+    setView('timer');
+    focusSwitch();
   }
 
   function explain({ type, click, taskId, at, from, to, code, reason }) {
@@ -331,7 +351,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     const state = tracker.state();
     showCount(state.running.size, showAlert(state.running));
     if (document.hidden) return;
-    (view === 'timer' ? list : manager).show(state, Boolean(store.get('tasks')));
+    views[view].show(state, Boolean(store.get('tasks')));
     filter.show();
     showFooter(state);
     showWait();
@@ -341,6 +361,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   function load() {
     synced = loaded = Date.now();
     if (view === 'tasks') closed.again();
+    if (view === 'report') report.again();
     $('#refresh-all').classList.add('busy');
     loading ??= tracker.load().finally(() => {
       loading = undefined;
@@ -388,7 +409,12 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   $('#sum').title = text.sum;
   $('#stop-all').onclick = stopAll;
   $('#refresh-all').onclick = load;
-  $('#swap').onclick = () => setView(view === 'timer' ? 'tasks' : 'timer');
+  $('#views').onclick = ({ target }) => {
+    const button = target.closest('button');
+    if (!button) return;
+    setView(button.value);
+    focusSwitch();
+  };
   setView('timer');
   $('#open-settings').onclick = () => settings.open();
   $('#open-window').hidden = small || !hasMouse();

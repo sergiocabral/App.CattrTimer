@@ -26,28 +26,31 @@
   --shadow: 0 1px 3px rgb(20 30 50 / 8%), 0 16px 48px rgb(20 30 50 / 12%);
 }
 
-:root[data-theme='dark'] {
-  color-scheme: dark;
-  --canvas: #0b0e13;
-  --paper: #151a21;
-  --raised: #1f2630;
-  --line: #29313c;
-  --edge: #66738a;
-  --text: #e7ebf1;
-  --soft: #9ba7b7;
-  --blue: #2876d6;
-  --blue-text: #8ec2ff;
-  --blue-pale: #17293f;
-  --blue-line: #2d4c72;
-  --green: #2a861e;
-  --green-pale: #142319;
-  --red: #cf3a35;
-  --red-text: #ff9d97;
-  --amber: #f3c766;
-  --amber-pale: #2e2613;
-  --wait-amber: #f0a818;
-  --wait-orange: #f5822a;
-  --shadow: 0 1px 3px rgb(0 0 0 / 40%), 0 16px 48px rgb(0 0 0 / 50%);
+/* The paper is always white. */
+@media screen {
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --canvas: #0b0e13;
+    --paper: #151a21;
+    --raised: #1f2630;
+    --line: #29313c;
+    --edge: #66738a;
+    --text: #e7ebf1;
+    --soft: #9ba7b7;
+    --blue: #2876d6;
+    --blue-text: #8ec2ff;
+    --blue-pale: #17293f;
+    --blue-line: #2d4c72;
+    --green: #2a861e;
+    --green-pale: #142319;
+    --red: #cf3a35;
+    --red-text: #ff9d97;
+    --amber: #f3c766;
+    --amber-pale: #2e2613;
+    --wait-amber: #f0a818;
+    --wait-orange: #f5822a;
+    --shadow: 0 1px 3px rgb(0 0 0 / 40%), 0 16px 48px rgb(0 0 0 / 50%);
+  }
 }
 
 /* The warnings of the presence check that have gone: the line of the wait and the countdown take their color. */
@@ -96,6 +99,7 @@ body {
 h1,
 h2,
 h3,
+h4,
 p {
   margin: 0;
 }
@@ -350,7 +354,7 @@ noscript,
   scrollbar-width: thin;
 }
 
-#timer header {
+#view > header {
   --bar: max(62px, 3.875rem);
   position: sticky;
   z-index: 1;
@@ -372,6 +376,17 @@ noscript,
   position: relative;
   flex: 1;
   min-width: 0;
+}
+
+/* The name of the view, where the other ones have the search. */
+.bar p {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 1.1875rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .search svg {
@@ -703,33 +718,44 @@ button[aria-busy='true'] {
   white-space: nowrap;
 }
 
-/* The two views: each one has its tabs and its list. */
-[data-view='timer'] :is(#task-tabs, #managed, #managed-empty),
-[data-view='tasks'] :is(#tabs, #tasks, #empty) {
+/* The views: each one has its tabs and what it shows. */
+[data-view='timer'] :is(#task-tabs, #managed, #managed-empty, .of-report),
+[data-view='tasks'] :is(#tabs, #tasks, #empty, .of-report),
+[data-view='report'] :is(.search, #tabs, #task-tabs, .rows, #empty, #managed-empty, #notices, footer) {
   display: none;
 }
 
 /* The switch between them shows where the person is. */
-.swap {
+#views {
   display: flex;
   flex: none;
-  gap: 2px;
-  align-items: center;
-  padding: 3px;
-  border-color: transparent;
-  border-radius: 21px;
+  padding: 0 3px;
+  border-radius: 22px;
   background: var(--raised);
-  color: var(--soft);
 }
 
-.swap svg {
+#views button {
+  display: grid;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: var(--soft);
+  place-items: center;
+}
+
+#views button:focus-visible {
+  outline-offset: -2px;
+}
+
+#views svg {
   box-sizing: content-box;
   padding: 7px 9px;
   border-radius: 17px;
+  transition: background-color 0.12s;
 }
 
-[data-view='timer'] .swap svg:first-child,
-[data-view='tasks'] .swap svg:last-child {
+#views [aria-current='true'] svg {
   background: var(--blue);
   color: #fff;
 }
@@ -793,6 +819,241 @@ button[aria-busy='true'] {
   border-color: var(--blue-line);
   background-color: var(--blue-pale);
   color: var(--blue-text);
+}
+
+/* Report: the whole page scrolls, and nothing stays over it. So a long picture of the screen has all of it. */
+
+main:has(> [data-view='report']:not([hidden])) {
+  height: auto;
+}
+
+#timer[data-view='report'] {
+  height: auto;
+  min-height: 100dvh;
+}
+
+[data-view='report'] #view {
+  overflow: visible;
+}
+
+[data-view='report'] #view > header {
+  position: static;
+}
+
+.tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 12px;
+  align-items: start;
+  padding: 8px 16px 12px;
+}
+
+.tools .pair,
+.tools details[open] {
+  grid-column: 1 / -1;
+}
+
+.tools summary {
+  width: fit-content;
+  padding: 10px 0;
+  color: var(--blue-text);
+  cursor: pointer;
+}
+
+.tools textarea {
+  display: block;
+  width: 100%;
+}
+
+#print-report {
+  display: flex;
+  grid-column: 2;
+  gap: 8px;
+  align-items: center;
+}
+
+#report {
+  padding: 24px 16px 32px;
+  overflow-wrap: anywhere;
+}
+
+/* Blocks, and not a grid, for the paper to keep the name of a project with its first task. */
+#report > * + * {
+  margin-top: 22px;
+}
+
+#report section > * + * {
+  margin-top: 14px;
+}
+
+#report[aria-busy='true'] {
+  opacity: 0.45;
+}
+
+/* It is over the report when the last reading did not come. */
+#report-state:not(:empty):has(+ :not([hidden])) {
+  flex: none;
+  padding-bottom: 0;
+}
+
+.heading {
+  display: grid;
+  gap: 2px;
+}
+
+.heading h2 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+.heading p,
+.notes {
+  color: var(--soft);
+  font-size: 0.90625rem;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px 28px;
+  align-items: center;
+  justify-items: center;
+}
+
+.donut {
+  position: relative;
+  width: 240px;
+  max-width: 100%;
+}
+
+.donut svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* The tag of a project is in the square beside its name too. */
+#report i {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--tag, var(--edge));
+}
+
+.donut g > * {
+  stroke: var(--tag, var(--edge));
+  stroke-linecap: butt;
+}
+
+.donut text {
+  fill: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  stroke: none;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.donut p {
+  position: absolute;
+  display: grid;
+  align-content: center;
+  color: var(--soft);
+  inset: 0;
+  line-height: 1.3;
+  pointer-events: none;
+  text-align: center;
+}
+
+.donut strong {
+  color: var(--text);
+  font-size: 1.625rem;
+  font-weight: 650;
+  line-height: 1.1;
+}
+
+#report table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+#report :is(th, td) {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: baseline;
+}
+
+#report td {
+  padding-left: 14px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+#report th {
+  width: 100%;
+  font-weight: inherit;
+  text-align: left;
+}
+
+#report th div,
+#report :is(h3, h4) {
+  display: flex;
+  gap: 9px;
+  align-items: baseline;
+}
+
+#report tfoot {
+  font-weight: 650;
+}
+
+#report tfoot :is(th, td) {
+  border: 0;
+}
+
+.together {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--raised);
+  font-size: 0.90625rem;
+}
+
+.remark {
+  white-space: pre-line;
+}
+
+#report h3 {
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+  font-size: 1.0625rem;
+}
+
+#report h4 {
+  font-size: inherit;
+  font-weight: 500;
+}
+
+.hours {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 14px;
+}
+
+.notes {
+  grid-column: 1 / -1;
+}
+
+.notes ul {
+  margin: 0;
+  padding-left: 17px;
 }
 
 /* The task that was just created. */
@@ -943,6 +1204,10 @@ footer div {
 @media (hover: hover) {
   button:enabled:where(:not([aria-disabled='true'])):hover {
     border-color: var(--blue-line);
+    background: var(--blue-pale);
+  }
+
+  #views button:not([aria-current='true']):hover svg {
     background: var(--blue-pale);
   }
 
@@ -1245,6 +1510,13 @@ dialog form {
   }
 }
 
+/* With room, the numbers are beside the chart. */
+@media (width >= 35em) {
+  .split {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
 /* Beside the buttons there is no room for the name of a task, which takes the line over them. */
 @media (width < 35em) {
   #tasks li {
@@ -1284,6 +1556,24 @@ dialog form {
   }
 }
 
+/* The periods take the whole line, and the filter goes to the next one. */
+@media (width < 42em) {
+  [data-view='report'] .tabs {
+    flex-wrap: wrap;
+  }
+
+  [data-view='report'] .tabs fieldset {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+  }
+
+  [data-view='report'] .filter {
+    flex: 1;
+    order: 0;
+    margin: 6px 0 0 10px;
+  }
+}
+
 @media (width < 25em) {
   .bar {
     gap: 6px;
@@ -1319,24 +1609,9 @@ dialog form {
   }
 }
 
-/* Without room for the two sides, the switch shows where it leads. */
 @media (width < 22.5em) {
-  .swap {
-    width: 42px;
-    padding: 0;
-    justify-content: center;
-    border-radius: 50%;
-  }
-
-  [data-view] .swap svg {
-    padding: 0;
-    background: none;
-    color: inherit;
-  }
-
-  [data-view='timer'] .swap svg:first-child,
-  [data-view='tasks'] .swap svg:last-child {
-    display: none;
+  #views svg {
+    padding-inline: 6px;
   }
 
   .tabs fieldset label > span {
@@ -1353,6 +1628,18 @@ dialog form {
 }
 
 @media (width < 18.75em) {
+  /* Without room for all of the switch, there is only the next view. */
+  #views button {
+    display: none;
+    width: 36px;
+  }
+
+  [data-view='timer'] #views [value='tasks'],
+  [data-view='tasks'] #views [value='report'],
+  [data-view='report'] #views [value='timer'] {
+    display: grid;
+  }
+
   .edit,
   .act span,
   .star,
@@ -1363,6 +1650,20 @@ dialog form {
 
   .tabs fieldset label > span {
     padding-inline: 4px;
+  }
+
+  .tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #print-report {
+    grid-column: auto;
+    justify-self: start;
+  }
+
+  /* The percentages are around the chart too. */
+  #report td:last-child {
+    display: none;
   }
 
   #stop-all {
@@ -1378,7 +1679,7 @@ dialog form {
 
 /* In a short window the first bar scrolls away with the list, and the tabs stay. */
 @media (height < 26.25em) {
-  #timer header {
+  #view > header {
     top: calc(-1 * var(--bar));
   }
 
@@ -1417,12 +1718,67 @@ dialog form {
     margin-block: 24px;
   }
 
+  #timer[data-view='report'] {
+    min-height: calc(100dvh - 48px);
+  }
+
+  #report {
+    padding: 30px 34px 40px;
+  }
+
   #sign-in {
     align-self: center;
     justify-self: center;
     width: 440px;
     max-height: calc(100% - 32px);
     padding: 28px 36px;
+  }
+}
+
+/* The paper, or the PDF, gets only the report. */
+@media print {
+  body:has([data-view='report']) {
+    background: none;
+  }
+
+  [data-view='report'] #view > header,
+  [data-view='report'] #report-state {
+    display: none;
+  }
+
+  /* Plain blocks: what hides its overflow would lose the end of the report when it is cut in pages. */
+  main:has(> [data-view='report']),
+  #timer[data-view='report'],
+  [data-view='report'] #view {
+    display: block;
+    overflow: visible;
+  }
+
+  #timer[data-view='report'] {
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  #report {
+    padding: 0;
+  }
+
+  #report i,
+  .together {
+    print-color-adjust: exact;
+  }
+
+  .split,
+  .entry,
+  .together {
+    break-inside: avoid;
+  }
+
+  #report h3 {
+    break-after: avoid;
   }
 }
 
@@ -1436,9 +1792,19 @@ dialog form {
 
 /* With the colors of the system, the borders tell what is a button and what is running. */
 @media (forced-colors: active) {
-  [data-view='timer'] .swap svg:first-child,
-  [data-view='tasks'] .swap svg:last-child {
+  #views [aria-current='true'] svg {
     outline: 2px solid Highlight;
+  }
+
+  /* They are what tells the pieces of the chart apart. */
+  .donut,
+  #report i {
+    forced-color-adjust: none;
+  }
+
+  .donut :is(text, p, strong) {
+    color: CanvasText;
+    fill: CanvasText;
   }
 
   .time::before,

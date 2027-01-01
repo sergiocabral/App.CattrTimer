@@ -1,6 +1,7 @@
+import { tagOf } from './colors.js';
 import { languages, pick } from './languages.js';
 import { Store } from './store.js';
-import { startOfDay } from './time.js';
+import { startOfDay, startOfMonth } from './time.js';
 
 /** What this browser remembers, whoever is signed in. */
 export const browser = new Store(localStorage, 'cattr-timer');
@@ -51,6 +52,26 @@ export function dayName(time) {
   return new Intl.DateTimeFormat(locale, options).format(time);
 }
 
+const capital = (words) => words[0].toUpperCase() + words.slice(1);
+
+/** Some days as who did not choose them reads it: a month, a day, or from one day to another. `to` is the next one. */
+export function periodName(from, to) {
+  const format = (options) => new Intl.DateTimeFormat(locale, options);
+  if (from === startOfMonth(from) && to === startOfMonth(from, 1)) {
+    return capital(format({ month: 'long', year: 'numeric' }).format(from));
+  }
+  if (to === startOfDay(from, 1)) return capital(format({ dateStyle: 'full' }).format(from));
+  return format({ dateStyle: 'long' }).formatRange(from, to - 1);
+}
+
+/** A moment that still says the same another day. */
+export const moment = (time) =>
+  new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', hourCycle }).format(time);
+
+/** The day and the month, in numbers. */
+export const shortDay = (time) =>
+  new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' }).format(time);
+
 /** One and another, in the language of the person. */
 export const listed = (items) => new Intl.ListFormat(language, { type: 'conjunction' }).format(items);
 
@@ -69,11 +90,6 @@ export function label(element, value) {
   element.title = value;
   element.setAttribute('aria-label', value);
 }
-
-const TAGS = 10;
-
-/** The color of a project, the same in every place where it shows up. */
-export const tagOf = (projectId = 0) => String(projectId % TAGS);
 
 /** The name of a task over its project, in the windows that are about it. */
 export function showTask(element, { name, project, projectId }) {
