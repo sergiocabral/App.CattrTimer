@@ -1735,6 +1735,11 @@ dialog form {
   }
 }
 
+/* A phone may print without any margin of its own. */
+@page {
+  margin: 14mm;
+}
+
 /* The paper, or the PDF, gets only the report. */
 @media print {
   body:has([data-view='report']) {
