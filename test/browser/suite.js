@@ -881,7 +881,7 @@ export function suite(engine) {
       const words = note.getByLabel('What did you do?');
       const notice = page.locator('#notices section').filter({ hasText: 'Noted in' });
       const open = async (name, before) => {
-        await page.getByRole('button', { name: `Add a note to ${name}` }).click();
+        await page.getByRole('button', { name: `Add a note to ${name}` }).press('Enter');
         await page.locator('#noted').getByText(before).waitFor();
       };
       const day = dayOf(Date.now());
