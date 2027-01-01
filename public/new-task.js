@@ -51,9 +51,19 @@ export function newTaskForm({ tracker, store, filter, done, changed }) {
     return before.find((id) => projectIds.includes(id)) ?? (projectIds.length === 1 ? projectIds[0] : '');
   }
 
+  /** What was being written for a new task comes back when the change of another one ends. */
+  function finish() {
+    if (!editing) return;
+    editing = undefined;
+    form.reset();
+    dress();
+    [name.value, , description.value] = draft;
+  }
+
   /** Changes the name, the project and the description of a task. The rest of it stays as it is in Cattr. */
   async function edit(task) {
-    draft ??= [name.value, project.value, description.value];
+    finish();
+    draft = [name.value, project.value, description.value];
     editing = { ...task };
     say('');
     dress();
@@ -98,12 +108,14 @@ export function newTaskForm({ tracker, store, filter, done, changed }) {
       }
       change.description = inFormatOf(editing.stored, task.description);
     }
-    const now = Object.keys(change).length ? await tracker.edit(editing, change) : editing;
-    dialog.close();
+    const mine = editing;
+    const now = Object.keys(change).length ? await tracker.edit(mine, change) : mine;
+    if (editing === mine) dialog.close(); // And not another one, which the person opened meanwhile.
     changed(now);
   }
 
   async function open(words = '') {
+    finish();
     say('');
     dress();
     if (words) name.value = words;
@@ -147,15 +159,8 @@ export function newTaskForm({ tracker, store, filter, done, changed }) {
   };
 
   $('.close', dialog).onclick = () => dialog.close();
-  // What was being written for a new task comes back when the change of another one ends.
-  dialog.addEventListener('close', () => {
-    if (!editing) return;
-    editing = undefined;
-    form.reset();
-    dress();
-    [name.value, , description.value] = draft;
-    draft = undefined;
-  });
+  // The browser tells it a moment later, and the window may be there again for another task.
+  dialog.addEventListener('close', () => dialog.open || finish());
 
   return { open, edit };
 }

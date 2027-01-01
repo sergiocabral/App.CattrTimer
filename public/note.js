@@ -10,7 +10,7 @@ export function noteForm({ tracker, done }) {
   const form = $('form', dialog);
   const { words } = form.elements;
   const [noted, error, save] = ['#noted', '.error', '.primary'].map((part) => $(part, dialog));
-  /** What was being written for each task when its window closed. */
+  /** What is being written for each task, for its window to have it when it opens again. */
   const drafts = new Map();
   let task;
   /** The answer to a try did not come, and the note may be in Cattr. */
@@ -77,7 +77,7 @@ export function noteForm({ tracker, done }) {
   });
 
   $('.close', dialog).onclick = () => dialog.close();
-  dialog.addEventListener('close', () => drafts.set(task.id, words.value));
+  words.oninput = () => drafts.set(task.id, words.value);
 
   return { open };
 }

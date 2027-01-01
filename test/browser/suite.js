@@ -1088,7 +1088,13 @@ export function suite(engine) {
         await page.waitForFunction(() => !document.querySelector('#task-description').disabled);
       };
       await go(page, 'tasks');
-      await edit('Review the checkout flow');
+      await edit('Fix the mobile menu');
+      // The browser tells that a window closed a moment later, when it may be there again.
+      await page.evaluate(() => {
+        document.querySelector('#new-task .close').click();
+        document.querySelector('[title="Edit Review the checkout flow"]').click();
+      });
+      await page.waitForFunction(() => !document.querySelector('#task-description').disabled);
       assert.equal(await description.inputValue(), 'Try all the cards\n- 2026-12-30: The expired one');
       assert.equal(await warning.isVisible(), true);
       await form.getByLabel('Name').fill('Review the checkout');
@@ -1161,8 +1167,11 @@ export function suite(engine) {
       // What was being written waits for its task, and the panel finds its own format.
       await open('Fix the mobile menu', 'Reading the styles');
       await words.fill('Half of a phra');
-      await page.keyboard.press('Escape');
-      await open('Write the API tests', 'As the panel writes');
+      await page.evaluate(() => {
+        document.querySelector('#note .close').click();
+        document.querySelector('[title="Add a note to Write the API tests"]').click();
+      });
+      await page.locator('#noted').getByText('As the panel writes').waitFor();
       assert.equal(await words.inputValue(), '');
       await words.pressSequentially('The sign-in');
       await words.press('Shift+Enter');
@@ -1175,7 +1184,7 @@ export function suite(engine) {
       );
       await open('Fix the mobile menu', 'Reading the styles');
       assert.equal(await words.inputValue(), 'Half of a phra');
-      await page.click('#note .close');
+      await page.keyboard.press('Escape');
       await open('Read the server logs', 'This task has no description yet.');
     });
 
