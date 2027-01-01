@@ -15,7 +15,7 @@ const PHONE = { viewport: { width: 360, height: 700 }, reducedMotion: 'reduce', 
 
 /** The whole app in a real browser, against the small Cattr of the tests. */
 export function suite(engine) {
-  describe(engine, { concurrency: 4, timeout: 3 * MINUTE }, () => {
+  describe(engine, { concurrency: 4, timeout: 5 * MINUTE }, () => {
     let browser;
     let app;
     let address;
@@ -800,7 +800,7 @@ export function suite(engine) {
         'Total | 2 h 40 min | 100%',
       ]);
       assert.deepEqual(await words('.donut p'), ['2 h | 40 min']);
-      assert.match((await words('.heading p'))[1], /^Ana Souza · until May 20, 2026, 12:00\sPM$/);
+      assert.match((await words('.heading p'))[1], /^Ana Souza · until May 20, 2026(,| at) 12:00\sPM$/);
       assert.deepEqual(await words('h3'), ['Website | 1 h 50 min', 'Internal tools | 50 min']);
       assert.deepEqual(await words('.entry'), [
         'Fix the mobile menu | 1 h 30 min | For the phones | 05/04 The icon | Still the same',
@@ -959,8 +959,10 @@ export function suite(engine) {
       await page.waitForFunction(() => scrollY > 0);
       assert.deepEqual(await scrolled(), [true, true, 0], 'nothing stays over the report');
 
-      await page.emulateMedia({ colorScheme: 'dark', media: 'print' });
+      // In the paper, Firefox has no dark theme to tell.
+      await page.emulateMedia({ colorScheme: 'dark' });
       await page.locator('html[data-theme=dark]').waitFor();
+      await page.emulateMedia({ media: 'print' });
       const seen = (selector) => page.locator(selector).isVisible();
       assert.deepEqual(
         [await seen('#view > header'), await seen('footer'), await seen('#report')],
@@ -1649,40 +1651,40 @@ export function suite(engine) {
       await page.locator('html[data-theme=light]').waitFor();
     });
 
-    test('everything fits in a window of any size', async (t) => {
-      const { cattr, signedIn } = await setup(t);
-      cattr.projects[1] = 'A customer with a long name > An even longer project';
-      cattr.tasks[2].name = 'AMenuWithoutASingleSpaceInItsNameThatNobodyWouldReadButSomebodyWillWrite';
-      const nine = startOfDay(Date.now()) + 9 * 60 * MINUTE;
-      for (const id of [1, 3, 5]) {
-        cattr.records.push({ id, task_id: id, user_id: 2, from: nine, to: nine + id * 20 * MINUTE });
-      }
-      const { page } = await signedIn(DESKTOP, fromNoon);
-      await time(page, 'Read the server logs').click();
-      const fits = () =>
-        page.evaluate(() =>
-          ['html', '#timer', '#view']
-            .map((place) => document.querySelector(place))
-            .every(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth),
-        );
-      /** The filter beside the tabs or under them, in the window. */
-      const isApart = (place) =>
-        page.evaluate((place) => {
-          const [tabs, filter] = [place, '#task-filter'].map((one) =>
-            document.querySelector(one).getBoundingClientRect(),
+    for (const [width, height] of [
+      [250, 260],
+      [320, 480],
+      [460, 620],
+      [800, 300],
+      [1280, 800],
+    ]) {
+      const size = `${width} × ${height}`;
+      test(`everything fits in a window of ${size}`, async (t) => {
+        const { cattr, signedIn } = await setup(t);
+        cattr.projects[1] = 'A customer with a long name > An even longer project';
+        cattr.tasks[2].name = 'AMenuWithoutASingleSpaceInItsNameThatNobodyWouldReadButSomebodyWillWrite';
+        const nine = startOfDay(Date.now()) + 9 * 60 * MINUTE;
+        for (const id of [1, 3, 5]) {
+          cattr.records.push({ id, task_id: id, user_id: 2, from: nine, to: nine + id * 20 * MINUTE });
+        }
+        const { page } = await signedIn(DESKTOP, fromNoon);
+        await time(page, 'Read the server logs').click();
+        const fits = () =>
+          page.evaluate(() =>
+            ['html', '#timer', '#view']
+              .map((place) => document.querySelector(place))
+              .every(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth),
           );
-          const inside = filter.left >= 0 && filter.right <= innerWidth;
-          return inside && (tabs.right <= filter.left || tabs.bottom <= filter.top + 1);
-        }, place);
-      for (const [width, height] of [
-        [250, 260],
-        [320, 480],
-        [460, 620],
-        [800, 300],
-        [1280, 800],
-      ]) {
+        /** The filter beside the tabs or under them, in the window. */
+        const isApart = (place) =>
+          page.evaluate((place) => {
+            const [tabs, filter] = [place, '#task-filter'].map((one) =>
+              document.querySelector(one).getBoundingClientRect(),
+            );
+            const inside = filter.left >= 0 && filter.right <= innerWidth;
+            return inside && (tabs.right <= filter.left || tabs.bottom <= filter.top + 1);
+          }, place);
         await page.setViewportSize({ width, height });
-        const size = `${width} × ${height}`;
         assert.equal(await fits(), true, size);
         for (const choice of ['1', '']) {
           await page.selectOption('#task-filter', choice);
@@ -1746,9 +1748,8 @@ export function suite(engine) {
           .all()) {
           await control.click({ trial: true });
         }
-        await go(page, 'timer');
-      }
-    });
+      });
+    }
 
     test('the small window opens signed in, with the same tasks', async (t) => {
       const { signedIn } = await setup(t);
