@@ -410,7 +410,16 @@ test('time by hand is a record as the others, if the person may add it', async (
   const hand = await cattr.record(first.id, at(5000), at(5600), true).catch((error) => error);
   if (real && hand.code === 'authorization.forbidden') return t.skip('this user may not add time by hand');
   assert.deepEqual([hand.taskId, hand.from, hand.to], [first.id, at(5000), at(5600)]);
-  assert.ok((await cattr.records(at(5000), at(5600))).some(({ id }) => id === hand.id));
+  const counted = await cattr.record(first.id, at(5700), at(5760));
+  const marked = (await cattr.records(at(5000), at(5760))).map(({ id, byHand = false }) => [id, byHand]);
+  assert.deepEqual(
+    marked.sort(([a], [b]) => a - b),
+    [
+      [hand.id, true],
+      [counted.id, false],
+    ],
+  );
+  await cattr.remove(counted.id);
   const [record] = (
     await ask('time-intervals/list', { where: { id: ['=', hand.id], user_id: ['=', session.user.id] } })
   ).filter(({ id }) => id === hand.id);

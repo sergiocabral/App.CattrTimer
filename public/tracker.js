@@ -17,6 +17,10 @@ const doneBy = (marks, { taskId, at }) =>
 /** A stop that waited for the connection does not end what another device started after it. */
 const covers = ({ at, since = 0 }, { startedAt }) => startedAt <= Math.max(at, since) + TOLERANCE;
 
+/** Whether a run left a record when it stopped. The time that someone added by hand may begin there too. */
+const isOver = ({ taskId, startedAt }, records) =>
+  records.some((record) => record.taskId === taskId && record.from === startedAt && !record.byHand);
+
 /** When the next clicks end the run of a start, if the server accepts one task at a time. */
 function endOf({ taskId }, next) {
   for (const { type, taskId: other, at } of next) {
@@ -322,6 +326,7 @@ export class Tracker extends EventTarget {
    * on, and has no end.
    */
   async taken(from, to) {
+    await this.#deliverAll();
     const records = await this.#insist(() => this.#cattr.records(from, to));
     for (const [taskId, { startedAt }] of this.state().running) {
       if (startedAt <= to) records.push({ taskId, from: startedAt, to: Infinity });
@@ -341,14 +346,17 @@ export class Tracker extends EventTarget {
    * the task has by then is not recorded twice.
    */
   async addTime(taskId, pieces) {
+    await this.#deliverAll();
     const stored = [];
+    // Another device may have started the task after the person chose the time. From there on, the run has it.
+    const { startedAt = Infinity } = this.state().running.get(taskId) ?? {};
     const remove = async () => {
       for (const id of stored) await this.#cattr.remove(id);
     };
     const showNow = () => this.sync().then((synced) => synced && this.#readUses().catch(() => {}));
     try {
       for (const { from, to } of pieces) {
-        for (const piece of splitByDay(from, to)) {
+        for (const piece of splitByDay(from, Math.min(to, startedAt - GAP))) {
           await this.#insist(() => this.#record(taskId, piece, { byHand: true, stored }));
         }
       }
@@ -375,16 +383,22 @@ export class Tracker extends EventTarget {
     const { running } = this.state();
     const stored = await this.#insist(() => this.#cattr.records(from, to));
     // Another device may have stopped a task a moment ago.
-    const isOver = ([taskId, { startedAt }]) =>
-      stored.some((record) => record.taskId === taskId && record.from === startedAt);
-    const going = [...running].filter((run) => !isOver(run));
+    const going = [...running]
+      .map(([taskId, { startedAt }]) => ({ taskId, startedAt }))
+      .filter((run) => !isOver(run, stored));
     const records = [
       ...stored,
-      ...going.map(([taskId, { startedAt }]) => ({ taskId, from: startedAt, to: at })),
+      ...going.map(({ taskId, startedAt }) => ({ taskId, from: startedAt, to: at })),
     ].filter((record) => record.from < to && record.to > from);
     const ids = [...new Set(records.map(({ taskId }) => taskId))];
     const tasks = ids.length ? await this.#insist(() => this.#cattr.describedTasks(ids)) : [];
     return { records, tasks, at };
+  }
+
+  /** Until the clicks reach Cattr, it does not have the time of a run that they ended, which would seem free. */
+  async #deliverAll() {
+    if (this.waiting) await this.sync();
+    if (this.waiting) throw new CattrError('offline');
   }
 
   /** Puts a task in the list of the open ones. */
@@ -486,10 +500,9 @@ export class Tracker extends EventTarget {
     if (!marks.length) return marks;
     const starts = marks.map(({ startedAt }) => startedAt);
     const records = await this.#cattr.records(Math.min(...starts), Math.max(...starts));
-    const isOver = ({ taskId, startedAt }) =>
-      records.some((record) => record.taskId === taskId && record.from === startedAt);
-    for (const { id } of marks.filter(isOver)) await this.#cattr.remove(id).catch(() => {});
-    return marks.filter((mark) => !isOver(mark));
+    const over = marks.filter((mark) => isOver(mark, records));
+    for (const { id } of over) await this.#cattr.remove(id).catch(() => {});
+    return marks.filter((mark) => !over.includes(mark));
   }
 
   /**
@@ -632,7 +645,7 @@ export class Tracker extends EventTarget {
   /** Whether a start reached Cattr in a first try. Another device may have stopped the task since then. */
   async #hasRecord(taskId, at) {
     const records = await this.#cattr.records(at, at + TOLERANCE);
-    return records.some((record) => record.taskId === taskId && record.from >= at);
+    return records.some((record) => record.taskId === taskId && record.from >= at && !record.byHand);
   }
 
   /**

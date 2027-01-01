@@ -130,6 +130,7 @@ const toRecord = (record) => ({
   taskId: record.task_id,
   from: Date.parse(record.start_at),
   to: Date.parse(record.end_at),
+  ...(record.is_manual && { byHand: true }),
 });
 
 const toTask = ({ id, task_name, project, can }) => ({

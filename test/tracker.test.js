@@ -1075,6 +1075,53 @@ test('time by hand goes in whole or not at all', async (t) => {
   assert.equal(cattr.history(clock.zero).length, 3);
 });
 
+for (const knows of [true, false]) {
+  test(`time by hand does not end a run of the task (that the device ${knows ? 'knows' : 'does not know'})`, async (t) => {
+    const { cattr, clock, browser } = await setup(t);
+    const phone = await device(cattr, clock);
+    await browser.tracker.start(1);
+    clock.pass(600);
+    if (knows) await phone.tracker.sync();
+    // The person chose the last half hour in a window that was open since before the start.
+    await phone.tracker.addTime(1, [{ from: clock.time - 1800 * SECOND, to: clock.time }]);
+    for (const { tracker, running } of [browser, phone]) {
+      await tracker.sync();
+      assert.deepEqual(running, [1]);
+    }
+    clock.pass(300);
+    await browser.tracker.stop([1]);
+    const pieces = cattr.history(clock.zero).sort(([, a], [, b]) => a - b);
+    const run = knows
+      ? [[1, 0, 900]]
+      : [
+          [1, 0, 600],
+          [1, 601, 900],
+        ];
+    assert.deepEqual(pieces, [[1, -1200, -3], ...run]);
+  });
+}
+
+test('time by hand waits for the clicks that Cattr does not have yet', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  await tracker.start(1);
+  clock.pass(3600);
+  cattr.trouble = () => 'drop';
+  await tracker.stop([1]);
+  clock.pass(600);
+  const pieces = [{ from: clock.time - 1800 * SECOND, to: clock.time }];
+  await assert.rejects(tracker.taken(pieces[0].from, clock.time), { kind: 'offline' });
+  await assert.rejects(tracker.addTime(1, pieces), { kind: 'offline' });
+  cattr.trouble = () => undefined;
+  const undo = await tracker.addTime(1, pieces);
+  assert.deepEqual(cattr.history(clock.zero), [
+    [1, 0, 3600],
+    [1, 3601, 4200],
+  ]);
+  await undo();
+  assert.deepEqual(cattr.history(clock.zero), [[1, 0, 3600]], 'the time that ran stays');
+});
+
 test('what the person already has in a day comes with the names of the tasks', async (t) => {
   const { cattr, clock, browser } = await setup(t);
   const { tracker } = browser;
