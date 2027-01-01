@@ -12,6 +12,8 @@ const MINUTE = 60_000;
 // Without the transitions, a color is the final one as soon as it changes.
 const DESKTOP = { viewport: { width: 460, height: 620 }, reducedMotion: 'reduce' };
 const PHONE = { viewport: { width: 360, height: 700 }, reducedMotion: 'reduce', hasTouch: true };
+/** Scrollbars take room in the browser of a person, and in a test they hide. Only this one can show them. */
+const WITH_SCROLLBARS = { chromium: { ignoreDefaultArgs: ['--hide-scrollbars'] } };
 
 /** The whole app in a real browser, against the small Cattr of the tests. */
 export function suite(engine) {
@@ -21,7 +23,7 @@ export function suite(engine) {
     let address;
 
     before(async () => {
-      browser = await playwright[engine].launch();
+      browser = await playwright[engine].launch(WITH_SCROLLBARS[engine]);
       app = createApp().listen(0, '127.0.0.1');
       await once(app, 'listening');
       address = `http://127.0.0.1:${app.address().port}/`;
@@ -1750,6 +1752,40 @@ export function suite(engine) {
         }
       });
     }
+
+    test('the three views are in the same place, whatever the scrollbars take', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      for (let id = 7; id < 30; id += 1) {
+        cattr.tasks.push({ id, name: `Task ${id}`, project: 1, open: true, users: [2] });
+      }
+      const from = startOfDay(Date.now()) + 9 * 60 * MINUTE;
+      cattr.records.push({ id: 1, task_id: 5, user_id: 2, from, to: from + 60 * MINUTE });
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      for (const [width, height] of [
+        [460, 620],
+        [800, 500],
+        [1280, 800],
+      ]) {
+        await page.setViewportSize({ width, height });
+        const seen = {};
+        for (const view of ['timer', 'tasks', 'report']) {
+          await go(page, view);
+          if (view === 'report') await page.locator('#report[aria-busy=false]').waitFor();
+          // In a small window, the scrollbar of the page is where the one of the lists was: inside the card.
+          seen[view] = await page.evaluate(
+            (places) =>
+              places.map((place) => {
+                const { left, right } = document.querySelector(place).getBoundingClientRect();
+                return [place, left, right];
+              }),
+            ['#views', '#open-settings', '#refresh-all', ...(width > 700 ? ['#timer'] : [])],
+          );
+        }
+        assert.deepEqual(seen.tasks, seen.timer, `the tasks at ${width} × ${height}`);
+        assert.deepEqual(seen.report, seen.timer, `the report at ${width} × ${height}`);
+        await go(page, 'timer');
+      }
+    });
 
     test('the small window opens signed in, with the same tasks', async (t) => {
       const { signedIn } = await setup(t);

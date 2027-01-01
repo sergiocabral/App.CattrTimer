@@ -24,6 +24,9 @@
   --wait-amber: #c27c00;
   --wait-orange: #d2560a;
   --shadow: 0 1px 3px rgb(20 30 50 / 8%), 0 16px 48px rgb(20 30 50 / 12%);
+
+  /* In the report it is the page that scrolls, and its scrollbar takes what the one of the lists takes. */
+  scrollbar-width: thin;
 }
 
 /* The paper is always white. */
@@ -329,12 +332,13 @@ noscript,
 
 /* Timer */
 
+/* In the middle of the window, and not of what a scrollbar leaves of it: every view is in the same place. */
 #timer {
   display: flex;
   flex-direction: column;
-  width: min(100%, 680px);
+  max-width: 690px;
   height: 100dvh;
-  margin: 0 auto;
+  margin-left: max(0px, 50vw - 345px);
 }
 
 .card {
@@ -351,6 +355,7 @@ noscript,
   overscroll-behavior: contain;
   scroll-padding: 110px 0 8px;
   scrollbar-color: var(--edge) transparent;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
 }
 
@@ -1706,6 +1711,15 @@ dialog form {
   }
 }
 
+/* The scrollbar of the page is out of the card. The header keeps the room that it has in the other views. */
+@media (width >= 45em) {
+  [data-view='report'] #view > header {
+    overflow: hidden;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
+}
+
 /* With room to spare, the app is a sheet over the background. */
 @media (width >= 47.5em) and (height >= 35em) {
   .card {
@@ -1760,7 +1774,7 @@ dialog form {
   }
 
   #timer[data-view='report'] {
-    width: auto;
+    max-width: none;
     min-height: 0;
     margin: 0;
     border-radius: 0;
