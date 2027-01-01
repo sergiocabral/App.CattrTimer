@@ -1312,6 +1312,7 @@ dialog form {
 
 .page section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding-bottom: 18px;
   border-bottom: 1px solid var(--line);
