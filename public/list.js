@@ -1,5 +1,5 @@
-import { $, buttons, label, language, placeAfter, text, when, write } from './dom.js';
-import { SECOND, clock } from './time.js';
+import { $, buttons, byProject, label, placeAfter, text, when, write } from './dom.js';
+import { DAY, SECOND, clock } from './time.js';
 import { hasWords, wordsOf as toWords } from './words.js';
 
 /** For this long after the last touch in the list, its rows stay where they are, or the next click would miss. */
@@ -8,26 +8,44 @@ const TAGS = 10;
 /** How many closed tasks the search shows before it sends to the view of the tasks. */
 const FOUND = 5;
 
+/** How many open tasks the tab of the recent ones always has, even after a long time without using any. */
+const LATEST = 5;
+
 /** What each tab shows, besides the running tasks, which are in all of them. */
 const TABS = {
   all: ({ open }) => open,
-  today: ({ seconds }) => seconds > 0,
+  recent: ({ recent }) => recent,
   running: () => false,
 };
 
-const compare = new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare;
+const byPlace = (a, b) => a.rank - b.rank || byProject(a, b);
+/** What is running comes first, and the last one to start before the others. */
+const byUse = (a, b) => (b.run?.startedAt ?? 0) - (a.run?.startedAt ?? 0) || b.used - a.used || byPlace(a, b);
 
 /**
- * The tasks, with the tabs, the search and the stars. `memory` is where the chosen tab stays, `change` shows
- * everything again and `create` opens the form of a new task. `on` tells whether this view is the one on the screen.
- * A search that finds no open task shows the `closed` ones, to `reopen` one or to `manage` them all.
+ * The tasks, with the tabs, the search, the filter and the stars. `memory` is where the chosen tab stays, `change`
+ * shows everything again and `create` opens the form of a new task. `on` tells whether this view is the one on the
+ * screen. A search that finds no open task shows the `closed` ones, to `reopen` one or to `manage` them all.
  */
-export function taskList({ tracker, store, memory, on, change, create, closed, busy, reopen, manage }) {
+export function taskList({
+  tracker,
+  store,
+  memory,
+  filter,
+  on,
+  change,
+  create,
+  closed,
+  busy,
+  reopen,
+  manage,
+}) {
   const [view, list, tabs, search, empty] = ['view', 'tasks', 'tabs', 'search', 'empty'].map((id) =>
     $(`#${id}`),
   );
   const rows = new Map();
   let tab = store.get(memory) ?? 'all';
+  if (!(tab in TABS)) tab = 'recent'; // Before, there was a tab of today in its place.
   let shownTab;
   let touched = 0;
 
@@ -43,8 +61,8 @@ export function taskList({ tracker, store, memory, on, change, create, closed, b
     return rows.get(id);
   }
 
-  /** The open tasks and the others that are running or have time today, closed in the panel for example. */
-  function known({ running, seconds }) {
+  /** The open tasks and the others that are running or had some use in the last day, closed in the panel for example. */
+  function known({ running, seconds, used }) {
     const tasks = new Map([...tracker.others, ...tracker.tasks].map((task) => [task.id, { ...task }]));
     for (const { id } of tracker.tasks) tasks.get(id).open = true;
     for (const [id, { name, project = '', projectId }] of running) {
@@ -55,20 +73,37 @@ export function taskList({ tracker, store, memory, on, change, create, closed, b
       const star = stars.indexOf(id);
       const run = running.get(id);
       const rank = run && !task.open ? -1 : star < 0 ? stars.length : star;
-      Object.assign(task, { run, rank, starred: star >= 0, seconds: seconds.get(id) ?? 0 });
+      Object.assign(task, {
+        run,
+        rank,
+        starred: star >= 0,
+        seconds: seconds.get(id) ?? 0,
+        used: used.get(id) ?? 0,
+      });
     }
     return tasks;
   }
 
   const wordsOf = () => toWords(search.value);
 
+  /** A running task is always in sight, whatever the filter: nobody would remember to stop it. */
   function chosen(tasks) {
     const words = wordsOf();
+    const { projectIds } = filter;
+    const some = [...tasks.values()].filter(
+      ({ run, projectId }) => run || !projectIds || projectIds.includes(projectId),
+    );
+    const latest = some
+      .filter(({ open, used }) => open && used)
+      .sort((a, b) => b.used - a.used)
+      .slice(0, LATEST);
+    const since = Date.now() - DAY;
+    for (const task of some) task.recent = task.used > since || latest.includes(task);
     const shows = words.length ? () => true : TABS[tab]; // The search looks everywhere, whatever the tab.
-    return [...tasks.values()]
+    return some
       .filter((task) => task.run || shows(task))
       .filter((task) => hasWords(words, task))
-      .sort((a, b) => a.rank - b.rank || compare(a.name, b.name) || compare(a.project, b.project));
+      .sort(!words.length && tab === 'recent' ? byUse : byPlace);
   }
 
   function fill(task) {
@@ -102,17 +137,21 @@ export function taskList({ tracker, store, memory, on, change, create, closed, b
 
   function showEmpty(shown, ready) {
     const asked = search.value.trim();
+    const { projectIds } = filter;
+    const every = [text.allProjects, () => filter.clear()];
     const see = [text.seeAll, () => choose('all')];
-    const [message, action] = asked
-      ? [text.notFound(asked), [text.createThis(asked), () => create(asked)]]
-      : tab === 'all' || !tracker.tasks.length
+    const [message, ...actions] = asked
+      ? [text.notFound(asked), [text.createThis(asked), () => create(asked)], ...(projectIds ? [every] : [])]
+      : !tracker.tasks.length || (tab === 'all' && !projectIds)
         ? [text.noTasks, [text.newTask, () => create()]]
-        : [tab === 'today' ? text.nothingToday : text.running(0), see];
+        : tab === 'running'
+          ? [text.running(0), see]
+          : [tab === 'all' ? text.noneOpenHere : text.nothingRecent, projectIds ? every : see];
     $('#timer').classList.toggle('loading', !shown && !ready);
     list.hidden = !shown && ready;
     // The closed tasks with these words come before the offer to create one more.
     const looks = !shown && ready && asked.length > 1;
-    if (looks) closed.ask({ words: asked });
+    if (looks) closed.ask({ words: asked, projectIds });
     const waits = looks && closed.state === 'loading';
     const all = looks ? closed.tasks.filter((task) => hasWords(wordsOf(), task)) : [];
     const found = all.slice(0, FOUND);
@@ -120,7 +159,7 @@ export function taskList({ tracker, store, memory, on, change, create, closed, b
     // The place is always in the page, or whoever listens to it would not hear a message that shows up.
     const words = found.length ? text.onlyClosed(asked) : message;
     const state = found.map(({ id }) => [id, busy.has(id)]);
-    const said = shown || !ready ? '' : JSON.stringify([words, state, rest, waits]);
+    const said = shown || !ready ? '' : JSON.stringify([words, state, rest, waits, actions]);
     if (empty.dataset.said === said) return;
     const focused = empty.contains(document.activeElement);
     empty.dataset.said = said;
@@ -128,7 +167,7 @@ export function taskList({ tracker, store, memory, on, change, create, closed, b
     saying.textContent = words;
     group.className = 'actions';
     // While the closed ones do not come, no button: it would move under the click.
-    if (!waits) group.append(...buttons([action, ...(rest ? [[text.seeClosed, () => manage()]] : [])]));
+    if (!waits) group.append(...buttons([...actions, ...(rest ? [[text.seeClosed, () => manage()]] : [])]));
     const tasks = document.createElement('ul');
     tasks.className = 'found';
     for (const task of found) {
@@ -195,7 +234,11 @@ export function taskList({ tracker, store, memory, on, change, create, closed, b
   function reveal(id) {
     search.value = '';
     if (tracker.state().running.has(id)) rearrange();
-    else choose('all');
+    else {
+      const { projectId } = tracker.tasks.find((task) => task.id === id) ?? {};
+      if (filter.projectIds?.includes(projectId) === false) filter.clear();
+      choose('all');
+    }
     const { element } = row(id);
     element.classList.add('fresh');
     element.addEventListener('animationend', () => element.classList.remove('fresh'), { once: true });
@@ -242,7 +285,7 @@ export function taskList({ tracker, store, memory, on, change, create, closed, b
       if (next) next.focus();
       else if (words) create(words);
     }
-    if (key.length === 1 && key !== ' ' && target !== search) search.focus();
+    if (key.length === 1 && key !== ' ' && !target.closest('#search, select')) search.focus();
   });
 
   return { show, reveal, rearrange };

@@ -1,20 +1,19 @@
-import { $, buttons, label, language, placeAfter, tabNow, text, write } from './dom.js';
+import { $, buttons, byProject, label, placeAfter, tabNow, text, write } from './dom.js';
 import { hasWords, wordsOf } from './words.js';
 
 /** For this long after the last touch in the list, its rows stay where they are, or the next click would miss. */
 const STILL = 4000;
 const TAGS = 10;
 
-const compare = new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare;
-
 /**
  * The view that looks after the tasks: the open and the closed ones, to close, open again, change and create.
- * `closed` reads the closed ones and `busy` has the tasks with a change on its way to Cattr. `on` tells whether this
- * view is the one on the screen, `change` shows everything again, and the rest is what each click does.
+ * `closed` reads the closed ones, `filter` tells the projects to show and `busy` has the tasks with a change on its
+ * way to Cattr. `on` tells whether this view is the one on the screen, `change` shows everything again, and the rest
+ * is what each click does.
  */
 export function taskManager({
   tracker,
-  store,
+  filter,
   closed,
   busy,
   on,
@@ -26,14 +25,9 @@ export function taskManager({
   refuse,
   leave,
 }) {
-  const [view, list, tabs, search, empty, filter] = [
-    'view',
-    'managed',
-    'task-tabs',
-    'search',
-    'managed-empty',
-    'task-filter',
-  ].map((id) => $(`#${id}`));
+  const [view, list, tabs, search, empty] = ['view', 'managed', 'task-tabs', 'search', 'managed-empty'].map(
+    (id) => $(`#${id}`),
+  );
   const rows = new Map();
   const offers = new Map();
   let tab = 'open';
@@ -89,24 +83,6 @@ export function taskManager({
     act.ariaDisabled = pencil.ariaDisabled = String(Boolean(task.locked));
   }
 
-  /** The projects of the tasks that the person has, to choose one of them. */
-  function showFilter(chosen) {
-    const known = [...tracker.projects, chosen].filter(Boolean).map(({ id, name }) => [id, name]);
-    for (const { projectId, project } of [...tracker.tasks, ...tracker.others, ...closed.tasks]) {
-      if (projectId) known.push([projectId, project]);
-    }
-    const projects = [...new Map(known)].sort(([, a], [, b]) => compare(a, b));
-    const signature = JSON.stringify(projects);
-    if (filter.dataset.shown !== signature) {
-      filter.dataset.shown = signature;
-      const all = new Option(text.allProjects, '');
-      filter.replaceChildren(all, ...projects.map(([id, name]) => new Option(name, id)));
-    }
-    const value = String(chosen?.id ?? '');
-    if (filter.value !== value) filter.value = value;
-    filter.parentElement.classList.toggle('chosen', Boolean(chosen));
-  }
-
   /** Changes the rows without taking the keyboard from where it is. */
   function place(wanted) {
     const shown = [...list.children];
@@ -133,17 +109,17 @@ export function taskManager({
 
   /** `ready` tells that the tasks came from Cattr at least once. */
   function show({ running }, ready) {
-    const chosen = store.get('task-filter');
+    const { projectIds } = filter;
     const asked = search.value.trim();
     const words = wordsOf(asked);
-    const wants = (task) => (!chosen || task.projectId === chosen.id) && hasWords(words, task);
+    const wants = (task) => (!projectIds || projectIds.includes(task.projectId)) && hasWords(words, task);
     const open = new Map(tracker.tasks.map((task) => [task.id, { ...task, run: running.get(task.id) }]));
     const closedToo = tab === 'closed' || words.length > 0;
-    if (closedToo) closed.ask({ words: asked, projectId: chosen?.id });
+    if (closedToo) closed.ask({ words: asked, projectIds });
     const shut = closedToo ? closed.tasks.filter((task) => !open.has(task.id) && wants(task)) : [];
     const known = new Map([...shut.map((task) => [task.id, task]), ...open]);
     const mine = tab === 'open' || words.length ? [...open.values()].filter(wants) : [];
-    mine.sort((a, b) => compare(a.name, b.name) || compare(a.project, b.project));
+    mine.sort(byProject);
 
     const still = list.children.length > 0 && Date.now() - touched < STILL;
     const waiting = closedToo && closed.state === 'loading';
@@ -173,9 +149,9 @@ export function taskManager({
     $('#timer').classList.toggle('loading', !tasks && (!ready || waiting));
     if (tasks || !ready || waiting) say('');
     else if (words.length) say(text.notFound(asked));
-    else if (tab === 'closed') say(failed ? text.noAnswer : chosen ? text.noneClosedHere : text.noneClosed);
-    else say(chosen ? text.noneOpenHere : text.noTasks);
-    showFilter(chosen);
+    else if (tab === 'closed')
+      say(failed ? text.noAnswer : projectIds ? text.noneClosedHere : text.noneClosed);
+    else say(projectIds ? text.noneOpenHere : text.noTasks);
     showTab(words.length ? '' : tab);
   }
 
@@ -219,12 +195,6 @@ export function taskManager({
 
   search.addEventListener('input', () => on() && rearrange());
   tabs.onchange = ({ target }) => choose(target.value);
-  filter.onchange = () => {
-    const [{ value, text: name }] = filter.selectedOptions;
-    store.set('task-filter', value ? { id: Number(value), name } : undefined);
-    rearrange();
-    view.scrollTop = 0;
-  };
 
   // With the keyboard: write to search, go up and down through the tasks, and Esc goes back to the timer.
   addEventListener('keydown', (event) => {
@@ -244,11 +214,12 @@ export function taskManager({
       if (only) create(words);
       else if (next) next.focus();
     }
-    if (key.length === 1 && key !== ' ' && target !== search && target !== filter) search.focus();
+    if (key.length === 1 && key !== ' ' && !target.closest('#search, select')) search.focus();
   });
 
   return {
     show,
+    rearrange,
     /** The view comes to the screen, with what Cattr has now. */
     enter() {
       shownTab = undefined;

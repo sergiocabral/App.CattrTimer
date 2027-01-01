@@ -702,7 +702,7 @@ button[aria-busy='true'] {
 }
 
 /* The two views: each one has its tabs and its list. */
-[data-view='timer'] :is(#task-tabs, .filter, #managed, #managed-empty),
+[data-view='timer'] :is(#task-tabs, #managed, #managed-empty),
 [data-view='tasks'] :is(#tabs, #tasks, #empty) {
   display: none;
 }
@@ -736,8 +736,9 @@ button[aria-busy='true'] {
   position: relative;
   display: flex;
   flex: 0 1 15em;
-  min-width: 42px;
+  min-width: 38px;
   margin-left: auto;
+  container-type: inline-size;
   color: var(--soft);
 }
 
@@ -758,6 +759,22 @@ button[aria-busy='true'] {
   border-color: var(--line);
   color: var(--soft);
   font-size: 0.875rem;
+}
+
+/* Without room for a name, only the icon stays. */
+@container (width < 7.5em) {
+  .filter svg {
+    right: 10px;
+    left: auto;
+  }
+
+  .filter select {
+    width: 38px;
+    margin-left: auto;
+    padding: 0;
+    background-image: none;
+    color: transparent;
+  }
 }
 
 /* The list that opens has the colors of any other, whatever the ones of the closed filter. */
@@ -1158,6 +1175,23 @@ dialog form {
   }
 }
 
+/* Beside the tabs there is no room for a name. What the filter shows has a line of its own, always in sight. */
+@media (width < 32em) {
+  .tabs:has(.filter.chosen) {
+    flex-wrap: wrap;
+  }
+
+  .filter.chosen {
+    flex: 1 0 calc(100% - 16px);
+    order: 1;
+    margin: 0 6px 10px 10px;
+  }
+
+  #timer:has(.filter.chosen) #view {
+    scroll-padding-top: 164px;
+  }
+}
+
 @media (width < 25em) {
   .bar {
     gap: 6px;
@@ -1191,7 +1225,7 @@ dialog form {
   }
 }
 
-/* Without room for the two sides, the switch shows where it leads, and the filter is only its icon. */
+/* Without room for the two sides, the switch shows where it leads. */
 @media (width < 22.5em) {
   .swap {
     width: 42px;
@@ -1211,21 +1245,12 @@ dialog form {
     display: none;
   }
 
-  .filter {
-    flex: none;
-    width: 42px;
+  .tabs fieldset label > span {
+    padding-inline: 7px;
   }
 
-  .filter select,
-  .filter.chosen select {
-    width: 42px;
-    padding: 0;
-    color: transparent;
-    background-image: none;
-  }
-
-  .filter.chosen svg {
-    color: var(--blue-text);
+  .tabs .icon {
+    width: 32px;
   }
 
   .act {
@@ -1237,8 +1262,13 @@ dialog form {
   .edit,
   .act span,
   .star,
-  footer p span {
+  footer p span,
+  [data-view='timer'] #refresh-all {
     display: none;
+  }
+
+  .tabs fieldset label > span {
+    padding-inline: 4px;
   }
 
   #stop-all {

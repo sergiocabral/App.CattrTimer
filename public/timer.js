@@ -4,6 +4,7 @@ import { Cattr } from './cattr.js';
 import { closedTasks } from './closed.js';
 import { ComputerUse } from './computer.js';
 import { $, browser, hasMouse, label, text, when, write } from './dom.js';
+import { projectFilter } from './filter.js';
 import { taskList } from './list.js';
 import { windowLock } from './lock.js';
 import { newTaskForm } from './new-task.js';
@@ -70,9 +71,19 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     change: () => show(),
   });
   const closed = closedTasks({ tracker, change: () => show() });
+  const filter = projectFilter({
+    tracker,
+    store,
+    closed,
+    change() {
+      (view === 'timer' ? list : manager).rearrange();
+      $('#view').scrollTop = 0;
+    },
+  });
   const list = taskList({
     tracker,
     store,
+    filter,
     memory: small ? 'small-tab' : 'tab',
     on: () => view === 'timer',
     change: () => show(),
@@ -87,7 +98,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   });
   const manager = taskManager({
     tracker,
-    store,
+    filter,
     closed,
     busy,
     on: () => view === 'tasks',
@@ -105,6 +116,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   const newTask = newTaskForm({
     tracker,
     store,
+    filter,
     done(id, start, reused) {
       if (reused) {
         closed.forget(id);
@@ -307,6 +319,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     showCount(state.running.size, showAlert(state.running));
     if (document.hidden) return;
     (view === 'timer' ? list : manager).show(state, Boolean(store.get('tasks')));
+    filter.show();
     showFooter(state);
     showWait();
     showNotices(notices(state), show);

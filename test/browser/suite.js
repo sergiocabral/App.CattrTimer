@@ -209,13 +209,17 @@ export function suite(engine) {
       const { cattr, signedIn } = await setup(t);
       const { page } = await signedIn();
       const names = page.locator('#tasks .name');
-      assert.deepEqual(await names.allTextContents(), [
-        'Fix the mobile menu',
-        'Read the server logs',
-        'Review the checkout flow',
-        'Update the deploy script',
-        'Write the API tests',
-      ]);
+      assert.deepEqual(
+        await names.allTextContents(),
+        [
+          'Read the server logs',
+          'Update the deploy script',
+          'Fix the mobile menu',
+          'Review the checkout flow',
+          'Write the API tests',
+        ],
+        'the ones of a project together',
+      );
       const all = page.locator('#stop-all');
       assert.equal(await all.getAttribute('aria-disabled'), 'true');
 
@@ -257,7 +261,7 @@ export function suite(engine) {
       assert.deepEqual((await names()).slice(0, 3), [
         'Write the API tests',
         'Read the server logs',
-        'Fix the mobile menu',
+        'Update the deploy script',
       ]);
       await page.fill('#search', 'WEBSITE thé');
       assert.deepEqual(await names(), [
@@ -385,7 +389,7 @@ export function suite(engine) {
       assert.equal(await page.getAttribute('html', 'lang'), 'en');
     });
 
-    test('the tabs show what has time today and what is running', async (t) => {
+    test('the tabs show what was in use and what is running', async (t) => {
       const { signedIn } = await setup(t);
       const { page } = await signedIn();
       const names = () => page.locator('#tasks .name').allTextContents();
@@ -394,8 +398,8 @@ export function suite(engine) {
       await time(page, 'Fix the mobile menu').click();
       await page.waitForFunction(() => document.querySelector('#total').textContent >= '00:00:04');
       await time(page, 'Fix the mobile menu').click();
-      await tab('Today').check();
-      assert.deepEqual(await names(), ['Fix the mobile menu', 'Read the server logs']);
+      await tab('Recent').check();
+      assert.deepEqual(await names(), ['Read the server logs', 'Fix the mobile menu']);
       await tab('Running').check();
       assert.deepEqual(await names(), ['Read the server logs']);
 
@@ -418,6 +422,63 @@ export function suite(engine) {
       assert.equal((await names()).length, 5);
     });
 
+    test('the recent tab has the last five open tasks and all of the last day, the last one in use first', async (t) => {
+      const { cattr, device } = await setup(t);
+      cattr.tasks.push({ id: 7, name: 'Draw the logo', project: 1, open: true, users: [2] });
+      cattr.tasks.push({ id: 8, name: 'Pay the domain', project: 2, open: true, users: [2] });
+      const ago = (task_id, hours) => {
+        const from = Math.floor(Date.now() / 1000) * 1000 - hours * 60 * MINUTE;
+        cattr.records.push({ id: cattr.records.length + 1, task_id, user_id: 2, from, to: from + MINUTE });
+      };
+      // The record that came last is not the one of the last use: some are added by hand.
+      for (const [task, hours] of [
+        [5, 30],
+        [6, 20],
+        [1, 240],
+        [2, 200],
+        [3, 72],
+        [4, 50],
+        [7, 700],
+        [8, 500],
+        [5, 800],
+      ]) {
+        ago(task, hours);
+      }
+      const { page } = await device(DESKTOP, (opened) =>
+        opened.addInitScript(() => {
+          // What the version before this one remembers.
+          const key = Object.keys(localStorage).find((name) => name.endsWith(':tab'));
+          if (key && !sessionStorage.seen) localStorage.setItem(key, '"today"');
+          sessionStorage.seen = true;
+        }),
+      );
+      await signIn(page, cattr);
+      const names = () => page.locator('#tasks .name').allTextContents();
+      await page.getByRole('radio', { name: 'Running' }).check();
+      await page.evaluate(() => sessionStorage.clear());
+      await page.reload();
+      await ready(page);
+      assert.equal(await page.getByRole('radio', { name: 'Recent' }).isChecked(), true);
+      const week = ['Update the deploy script', 'Fix the mobile menu', 'Write the API tests'];
+      assert.deepEqual(await names(), [
+        'Old closed task',
+        'Read the server logs',
+        ...week,
+        'Review the checkout flow',
+      ]);
+      await page.getByRole('radio', { name: 'All' }).check();
+      await time(page, 'Pay the domain').click();
+      await page.getByRole('radio', { name: 'Recent' }).check();
+      const now = ['Pay the domain', 'Old closed task', 'Read the server logs', ...week];
+      assert.deepEqual(await names(), now);
+      await page.waitForTimeout(1100); // A shorter run leaves no record.
+      await time(page, 'Pay the domain').click();
+      await settled(page);
+      await page.reload();
+      await ready(page);
+      assert.deepEqual(await names(), now, 'a task that stopped was the last one in use');
+    });
+
     test('a task closed in the panel keeps its time of today in sight', async (t) => {
       const { cattr, device } = await setup(t);
       const from = startOfDay(Date.now());
@@ -426,7 +487,7 @@ export function suite(engine) {
       await signIn(page, cattr);
       const names = () => page.locator('#tasks .name').allTextContents();
       assert.equal((await names()).length, 5);
-      await page.getByRole('radio', { name: 'Today' }).check();
+      await page.getByRole('radio', { name: 'Recent' }).check();
       assert.deepEqual(await names(), ['Old closed task']);
       await page.fill('#search', 'closed');
       assert.deepEqual(await names(), ['Old closed task'], 'the search finds it too');
@@ -594,7 +655,8 @@ export function suite(engine) {
       const { cattr, signedIn } = await setup(t);
       const { page, context } = await signedIn();
       const form = page.locator('#new-task');
-      await page.getByRole('radio', { name: 'Today' }).check();
+      await page.getByRole('radio', { name: 'Recent' }).check();
+      await page.locator('#empty').getByText('Nothing used yet.').waitFor();
       await page.fill('#search', 'Answer the customer');
       await page.getByRole('button', { name: 'Create “Answer the customer”' }).waitFor();
       await page.keyboard.press('Enter'); // The same as the click.
@@ -604,8 +666,8 @@ export function suite(engine) {
       await form.getByRole('button', { name: 'Create and start' }).click();
       await page.getByRole('button', { name: 'Stop Answer the customer' }).waitFor();
       assert.deepEqual([await form.isVisible(), await page.inputValue('#search')], [false, '']);
-      const today = page.getByRole('radio', { name: 'Today' });
-      assert.equal(await today.isChecked(), true, 'the task is there too');
+      const recent = page.getByRole('radio', { name: 'Recent' });
+      assert.equal(await recent.isChecked(), true, 'the task is there too');
       await settled(page);
       const { id, ...task } = cattr.tasks.at(-1);
       assert.deepEqual(task, {
@@ -637,7 +699,7 @@ export function suite(engine) {
       await page.getByRole('button', { name: 'Close Send the report' }).waitFor();
       assert.equal(await form.isVisible(), false, 'who only creates goes on looking after the tasks');
       await page.click('#swap');
-      assert.equal(await today.isChecked(), true);
+      assert.equal(await recent.isChecked(), true);
       await page.getByRole('radio', { name: 'All' }).check();
       await page.getByRole('button', { name: 'Start Send the report' }).waitFor();
     });
@@ -650,7 +712,7 @@ export function suite(engine) {
       assert.equal(await swap.getAttribute('aria-label'), 'Close, reopen and create tasks');
       assert.deepEqual(
         [await shown('#tabs'), await shown('#task-tabs'), await shown('.filter')],
-        [true, false, false],
+        [true, false, true],
       );
       await time(page, 'Read the server logs').click();
       await swap.click();
@@ -661,10 +723,10 @@ export function suite(engine) {
       );
       assert.deepEqual(await page.locator('#managed li').allInnerTexts().then(lines), [
         'New task',
-        'Fix the mobile menu | Website | Close',
         'Read the server logs | Internal tools | running | Close',
-        'Review the checkout flow | Website | Close',
         'Update the deploy script | Internal tools | Close',
+        'Fix the mobile menu | Website | Close',
+        'Review the checkout flow | Website | Close',
         'Write the API tests | Website | Close',
       ]);
       assert.equal(
@@ -837,6 +899,80 @@ export function suite(engine) {
       assert.equal(await page.locator('#task-filter').inputValue(), '1', 'the browser remembers the project');
     });
 
+    test('one filter serves every view, by group or by project, and what runs stays in sight', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      cattr.projects = { ...cattr.projects, 3: 'App of the store', 4: 'Garden' };
+      cattr.groups = [
+        { id: 1, name: 'Customers' },
+        { id: 2, name: 'Abroad', parent: 1 },
+        { id: 3, name: 'Empty' },
+      ];
+      cattr.groupOf = { 1: 1, 3: 2, 2: 3 };
+      cattr.groups.push({ id: 4, name: 'Nothing in it' });
+      cattr.tasks.push({ id: 7, name: 'Ship the app', project: 3, open: true, users: [2] });
+      const { page } = await signedIn();
+      const filter = page.locator('#task-filter');
+      const names = (list = '#tasks') => page.locator(`${list} .name`).allTextContents();
+      assert.deepEqual(
+        await filter.evaluate((select) =>
+          [...select.children].map((item) => [
+            item.label,
+            ...[...item.children].map((option) => option.label),
+          ]),
+        ),
+        [
+          ['All the projects'],
+          ['Customers', 'Customers (all)', 'Website'],
+          ['Customers › Abroad', 'Abroad (all)', 'App of the store'],
+          ['Empty', 'Empty (all)', 'Internal tools'],
+          ['Without a group', 'Garden'],
+        ],
+      );
+      await time(page, 'Read the server logs').click();
+      await filter.selectOption({ label: 'Customers (all)' });
+      const customers = [
+        'Ship the app',
+        'Fix the mobile menu',
+        'Review the checkout flow',
+        'Write the API tests',
+      ];
+      assert.deepEqual(await names(), ['Ship the app', 'Read the server logs', ...customers.slice(1)]);
+      await page.click('#swap');
+      assert.equal(await filter.locator('option:checked').textContent(), 'Customers (all)');
+      assert.deepEqual(await names('#managed'), customers);
+
+      // A new task goes to the project that the person is looking at, and is seen wherever it goes.
+      await filter.selectOption({ label: 'App of the store' });
+      await page.getByRole('button', { name: 'New task' }).click();
+      const form = page.locator('#new-task');
+      assert.equal(await form.getByLabel('Project').inputValue(), '3');
+      await page.click('#new-task .close');
+      await page.click('#swap');
+      assert.deepEqual(await names(), ['Ship the app', 'Read the server logs']);
+      await page.fill('#search', 'menu');
+      await page.locator('#empty').getByText('No task with “menu”.').waitFor();
+      await page.getByRole('button', { name: 'All the projects' }).click();
+      assert.deepEqual([await names(), await filter.inputValue()], [['Fix the mobile menu'], '']);
+
+      // A project without open tasks, and a group that left the panel.
+      await page.fill('#search', '');
+      await filter.selectOption({ label: 'Garden' });
+      assert.deepEqual(await names(), ['Read the server logs']);
+      await time(page, 'Read the server logs').click();
+      await page.reload();
+      await ready(page).catch(() => {});
+      await page.locator('#empty').getByText('No open task with this filter.').waitFor();
+      await page.getByRole('button', { name: 'All the projects' }).click();
+      await filter.selectOption({ label: 'Abroad (all)' });
+      cattr.groups = cattr.groups.filter(({ id }) => id !== 2);
+      cattr.groupOf = { 1: 1, 2: 3 };
+      await page.click('#refresh-all');
+      await page.locator('#empty').getByText('No open task with this filter.').waitFor();
+      assert.equal(await filter.locator('option:checked').textContent(), 'Abroad (all)');
+      await filter.selectOption({ label: 'All the projects' });
+      assert.equal((await names()).length, 6);
+    });
+
     test('"Stop all" can be undone', async (t) => {
       const { signedIn } = await setup(t);
       const { page } = await signedIn();
@@ -874,7 +1010,7 @@ export function suite(engine) {
       assert.deepEqual([await page.inputValue('#search'), await focused()], ['', 'search']);
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowDown');
-      assert.equal(await focused(), 'Start Read the server logs');
+      assert.equal(await focused(), 'Start Update the deploy script');
 
       // A key held down is one click, and not one after the other.
       await page.fill('#search', 'mobile');
@@ -951,6 +1087,15 @@ export function suite(engine) {
       cattr.tasks[2].name = 'AMenuWithoutASingleSpaceInItsNameThatNobodyWouldReadButSomebodyWillWrite';
       const { page } = await signedIn();
       await time(page, 'Read the server logs').click();
+      /** The filter beside the tabs or under them, in the window. */
+      const isApart = (place) =>
+        page.evaluate((place) => {
+          const [tabs, filter] = [place, '#task-filter'].map((one) =>
+            document.querySelector(one).getBoundingClientRect(),
+          );
+          const inside = filter.left >= 0 && filter.right <= innerWidth;
+          return inside && (tabs.right <= filter.left || tabs.bottom <= filter.top + 1);
+        }, place);
       for (const [width, height] of [
         [250, 260],
         [320, 480],
@@ -965,6 +1110,10 @@ export function suite(engine) {
           true,
           size,
         );
+        for (const choice of ['1', '']) {
+          await page.selectOption('#task-filter', choice);
+          assert.equal(await isApart('#tabs'), true, `the filter is not over the tabs at ${size}`);
+        }
         for (const place of ['#stop-all', '#tasks li:last-child .time', '#tasks li:first-child .time']) {
           await page.locator(place).click({ trial: true });
         }
@@ -975,13 +1124,7 @@ export function suite(engine) {
         ]) {
           if (dialog === '#new-task') {
             await page.click('#swap');
-            const apart = await page.evaluate(() => {
-              const [tabs, filter] = ['#task-tabs', '.filter'].map((place) =>
-                document.querySelector(place).getBoundingClientRect(),
-              );
-              return tabs.right <= filter.left;
-            });
-            assert.equal(apart, true, `the filter is not over the tabs at ${size}`);
+            assert.equal(await isApart('#task-tabs'), true, `nor over the ones of the tasks at ${size}`);
             const faint = await page.evaluate(() => {
               const { color } = getComputedStyle(document.querySelector('#task-filter option'));
               return color === 'rgba(0, 0, 0, 0)' || color === 'transparent';

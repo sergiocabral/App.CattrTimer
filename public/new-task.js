@@ -1,13 +1,12 @@
-import { $, language, text } from './dom.js';
-
-const compare = new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare;
+import { $, text } from './dom.js';
+import { projectOptions } from './filter.js';
 
 /**
- * The form of a task: a new one, in a project that already exists in Cattr, or one to change. `done` receives the id
- * of the new one, whether to start it and whether it is a closed one that opened again. `changed` receives the task
- * as it became.
+ * The form of a task: a new one, in a project that already exists in Cattr and that the `filter` shows, or one to
+ * change. `done` receives the id of the new one, whether to start it and whether it is a closed one that opened
+ * again. `changed` receives the task as it became.
  */
-export function newTaskForm({ tracker, store, done, changed }) {
+export function newTaskForm({ tracker, store, filter, done, changed }) {
   const dialog = $('#new-task');
   const form = $('form', dialog);
   const { task: name, project, description } = form.elements;
@@ -32,14 +31,19 @@ export function newTaskForm({ tracker, store, done, changed }) {
     description.placeholder = '';
   }
 
-  function showProjects(projects, empty, own = project.value || String(store.get('project') ?? '')) {
-    const chosen = String(own);
-    const options = projects
-      .toSorted((a, b) => compare(a.name, b.name))
-      .map(({ id, name }) => new Option(name, id));
-    if (options.length !== 1) options.unshift(new Option(options.length ? text.chooseProject : empty, ''));
+  function showProjects(projects, empty, own = project.value || usual()) {
+    const options = projectOptions(projects, tracker.groups);
+    if (projects.length !== 1) options.unshift(new Option(projects.length ? text.chooseProject : empty, ''));
     project.replaceChildren(...options);
-    project.value = options.some(({ value }) => value === chosen) ? chosen : options[0].value;
+    project.value = projects.some(({ id }) => id === Number(own)) ? own : project.options[0].value;
+  }
+
+  /** The project that was chosen before, if it is among the ones that the person is looking at. */
+  function usual() {
+    const { projectIds } = filter;
+    const before = [Number(project.value), store.get('project')].filter(Boolean);
+    if (!projectIds) return before[0] ?? '';
+    return before.find((id) => projectIds.includes(id)) ?? (projectIds.length === 1 ? projectIds[0] : '');
   }
 
   /** Changes the name, the project and the description of a task. The rest of it stays as it is in Cattr. */
@@ -49,7 +53,8 @@ export function newTaskForm({ tracker, store, done, changed }) {
     say('');
     dress();
     const own = { id: task.projectId, name: task.project };
-    const projects = () => [own, ...tracker.projects.filter(({ id }) => id !== own.id)];
+    const projects = () =>
+      tracker.projects.some(({ id }) => id === own.id) ? tracker.projects : [own, ...tracker.projects];
     name.value = task.name;
     showProjects(projects(), '', own.id);
     description.value = '';
@@ -94,7 +99,7 @@ export function newTaskForm({ tracker, store, done, changed }) {
     say('');
     dress();
     if (words) name.value = words;
-    showProjects(tracker.projects, text.loadingProjects);
+    showProjects(tracker.projects, text.loadingProjects, usual());
     dialog.showModal();
     (name.value && !project.value ? project : name).focus();
     try {

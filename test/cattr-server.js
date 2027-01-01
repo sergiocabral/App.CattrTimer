@@ -13,6 +13,10 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       { id: 3, full_name: 'Leo Prado', email: 'leo@example.org', password: 'secret' },
     ],
     projects: { 1: 'Website', 2: 'Internal tools' },
+    /** The groups of the projects, each one after its parent, as in `{ id: 1, name: 'Customers', parent: null }`. */
+    groups: [],
+    /** The group of each project that is in one. */
+    groupOf: {},
     /** Projects that everybody sees and where nobody may create tasks. */
     closedProjects: [],
     /** Who manages the projects. In Cattr, only they change a task that is there. */
@@ -108,7 +112,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       const [, ids] = where.id ?? [];
       const [, [assigned] = []] = where['users.id'] ?? [];
       const [, active] = where['status.active'] ?? [];
-      const [, project] = where.project_id ?? [];
+      const [, projects] = where.project_id ?? [];
       const piece = search?.query.toLowerCase();
       const text = ({ name, project: id }) =>
         [name, search.fields.includes('project.name') ? cattr.projects[id] : ''].join('\n').toLowerCase();
@@ -117,7 +121,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
           (!ids || ids.includes(task.id)) &&
           (assigned === undefined || task.users.includes(assigned)) &&
           (active === undefined || task.open === Boolean(active)) &&
-          (project === undefined || task.project === project) &&
+          (!projects || projects.includes(task.project)) &&
           (!piece || text(task).includes(piece)),
       );
       // Only the order that the app asks for: the last one to change first.
@@ -192,7 +196,16 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
     },
     'projects/list': () => [
       200,
-      Object.entries(cattr.projects).map(([id, name]) => ({ id: Number(id), name, source: 'internal' })),
+      Object.entries(cattr.projects).map(([id, name]) => ({
+        id: Number(id),
+        name,
+        source: 'internal',
+        group: cattr.groupOf[id] ?? null,
+      })),
+    ],
+    'project-groups/list': () => [
+      200,
+      cattr.groups.map(({ id, name, parent = null }) => ({ id, name, parent_id: parent })),
     ],
     'priorities/list': () => [200, ['Low', 'Normal', 'High'].map((name, index) => ({ id: index + 1, name }))],
     'statuses/list'({ where = {}, limit }) {

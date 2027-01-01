@@ -60,7 +60,7 @@ async function permission(name) {
 
 /** Without access, the names of the tasks and the hours do not stay here. The clicks that Cattr does not have yet do. */
 function forgetTasks() {
-  const names = /:(tasks|others|projects|reading|simultaneous|last)$/;
+  const names = /:(tasks|others|projects|groups|task-filter|recent|reading|simultaneous|last)$/;
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith(`${APP}:`) && names.test(key)) localStorage.removeItem(key);
   }

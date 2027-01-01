@@ -6,6 +6,8 @@ import { longest, sameName } from './words.js';
 const GAP = 3 * SECOND;
 /** A start may move a little after its click to find room for the mark. A stop clicked meanwhile counts for it. */
 const TOLERANCE = 5 * GAP;
+/** How many tasks it remembers the last use of. */
+const USES = 100;
 
 /** The mark that already does what a start asks for. */
 const doneBy = (marks, { taskId, at }) =>
@@ -54,7 +56,7 @@ export class Tracker extends EventTarget {
     return this.#store.get('tasks') ?? [];
   }
 
-  /** Tasks with time today that are not in the list anymore, closed in the panel for example. */
+  /** Tasks used in the last day that are not in the list anymore, closed in the panel for example. */
   get others() {
     return this.#store.get('others') ?? [];
   }
@@ -62,6 +64,16 @@ export class Tracker extends EventTarget {
   /** The projects that may receive a new task. */
   get projects() {
     return this.#store.get('projects') ?? [];
+  }
+
+  /** The groups of the projects, each one after the group that it is in, which is its `parent`. */
+  get groups() {
+    return this.#store.get('groups') ?? [];
+  }
+
+  /** When each task was last used, the most recent one first: `[taskId, time]`. */
+  get #uses() {
+    return this.#store.get('recent') ?? [];
   }
 
   /** Whether the server accepts tasks at the same time. Unknown until there is a record to ask about. */
@@ -112,13 +124,19 @@ export class Tracker extends EventTarget {
     return this.#clicks.length;
   }
 
-  /** The running tasks and the seconds of today, as if every click had already reached Cattr. */
+  /**
+   * The running tasks, the seconds of today and the last moment when each task was `used`, as if every click had
+   * already reached Cattr.
+   */
   state(now = this.#now()) {
     const today = startOfDay(now);
     const { marks, totals } = this.#reading;
     const { simultaneous } = this;
     const seconds = new Map(totals.day === today ? totals.seconds : []);
     const running = new Map();
+    const used = new Map(this.#uses);
+    const use = (taskId, time) => used.set(taskId, Math.max(time, used.get(taskId) ?? 0));
+    for (const taskId of seconds.keys()) use(taskId, today);
     const count = (taskId, from, to) => {
       const time = Math.floor((to - Math.max(from, today)) / SECOND);
       if (time > 0) seconds.set(taskId, (seconds.get(taskId) ?? 0) + time);
@@ -127,6 +145,7 @@ export class Tracker extends EventTarget {
       const run = running.get(click.taskId);
       if (!run || !covers(click, run)) return;
       if (!click.drop) count(click.taskId, run.startedAt, click.at);
+      use(click.taskId, click.at);
       running.delete(click.taskId);
     };
 
@@ -146,24 +165,50 @@ export class Tracker extends EventTarget {
       }
     }
     for (const [taskId, { startedAt }] of running) count(taskId, startedAt, now);
-    return { running, seconds, total: [...seconds.values()].reduce((sum, time) => sum + time, 0) };
+    for (const taskId of running.keys()) use(taskId, now);
+    return { running, seconds, used, total: [...seconds.values()].reduce((sum, time) => sum + time, 0) };
   }
 
-  /** Reads the list of tasks and all the rest. Returns whether everything came. */
+  /** Reads the list of tasks and all the rest. Returns whether the tasks and what is running came. */
   async load() {
     this.#listing = this.#attempt(async () => this.#store.set('tasks', await this.#cattr.tasks()));
+    const projects = this.loadProjects().catch(() => {}); // Without an answer, the ones from before are good.
     const [listed, synced] = await Promise.all([this.#listing, this.sync()]);
     // With an old reading, the question would be about a time that is not taken anymore.
     const asked = synced && (await this.#attempt(() => this.#askAboutOverlap()));
+    if (synced) await this.#readUses().catch(() => {});
+    await projects;
     this.online = listed && asked;
     this.#changed();
     return this.online;
   }
 
+  /** Reads the projects that may receive a new task, and their groups. */
   async loadProjects() {
-    const projects = await this.#insist(() => this.#cattr.projects());
+    const [projects, groups] = await this.#insist(() =>
+      Promise.all([this.#cattr.projects(), this.#cattr.groups()]),
+    );
     this.#store.set('projects', projects);
+    this.#store.set('groups', groups.length ? groups : undefined);
     return projects;
+  }
+
+  /** What the records tell is right, also about the ones that were deleted. What happened meanwhile goes on top. */
+  async #readUses() {
+    const asked = this.#now();
+    const uses = await this.#cattr.uses();
+    const later = this.#uses.filter(([, time]) => time >= asked);
+    this.#store.set('recent', uses);
+    this.#use(later);
+    await this.#nameOthers();
+  }
+
+  #use(uses) {
+    if (!uses.length) return;
+    const all = new Map(this.#uses);
+    for (const [taskId, time] of uses) all.set(taskId, Math.max(time, all.get(taskId) ?? 0));
+    const sorted = [...all].sort(([, a], [, b]) => b - a);
+    this.#store.set('recent', sorted.slice(0, USES));
   }
 
   /**
@@ -191,7 +236,7 @@ export class Tracker extends EventTarget {
   /** The closed task that a new one would repeat, open again. Who may not change it gets another one. */
   async #reopenTwin({ name, projectId }, isIt) {
     // Cattr looks for one piece of text, and the name may differ in its spaces and in its capital letters.
-    const query = { words: longest(name), projectId };
+    const query = { words: longest(name), projectIds: [projectId] };
     const { tasks } = await this.#insist(() => this.#cattr.closedTasks(query));
     const twin = tasks.find(isIt);
     if (!twin || twin.locked) return undefined;
@@ -221,15 +266,15 @@ export class Tracker extends EventTarget {
   async close(task) {
     const status = await this.#insist(() => this.#cattr.closeTask(task.id));
     const { id, name, project, projectId } = task;
-    const { running, seconds } = this.state();
+    const { running, used } = this.state();
     const runs = running.has(id);
     this.#keep(() => {
       this.#store.set(
         'tasks',
         this.tasks.filter((one) => one.id !== id),
       );
-      // With time today, it goes on in the list of today.
-      if (!runs && !seconds.get(id)) return;
+      // Used in the last day, it goes on among the recent ones.
+      if (!(used.get(id) > this.#now() - DAY)) return;
       const others = this.others.filter((one) => one.id !== id);
       this.#store.set('others', [...others, { id, name, project, projectId }]);
     });
@@ -329,11 +374,15 @@ export class Tracker extends EventTarget {
     const later = this.#reading.at > at && this.#reading.at <= this.#now();
     const seconds = [...totals].filter(([, time]) => time > 0);
     if (!later) this.#store.set('reading', { at, marks, totals: { day, seconds } });
+    this.#use([
+      ...marks.map(({ taskId }) => [taskId, at]),
+      ...delivered.map(([, click]) => [click.taskId, click.at]),
+    ]);
 
     // Only now, with their result known in every window, the clicks can go.
     for (const [key] of delivered) this.#store.set(key);
     for (const [key] of own) if (!marks.some(({ id }) => key === `own.${id}`)) this.#store.set(key);
-    await this.#nameOthers(seconds.map(([taskId]) => taskId));
+    await this.#nameOthers();
     if (failure) throw failure;
   }
 
@@ -388,12 +437,15 @@ export class Tracker extends EventTarget {
     }
   }
 
-  /** Finds out what the tasks with time today that are not in the list are called. */
-  async #nameOthers(withTime) {
+  /** Finds out what the tasks used in the last day that are not in the list are called. */
+  async #nameOthers() {
     await this.#listing;
     const open = new Set(this.tasks.map(({ id }) => id));
-    const others = this.others.filter(({ id }) => withTime.includes(id) && !open.has(id));
-    const missing = withTime.filter((id) => !open.has(id) && !others.some((task) => task.id === id));
+    const since = this.#now() - DAY;
+    const recent = [...this.state().used].filter(([id, time]) => time > since && !open.has(id));
+    const ids = recent.map(([id]) => id);
+    const others = this.others.filter(({ id }) => ids.includes(id));
+    const missing = ids.filter((id) => !others.some((task) => task.id === id));
     if (missing.length) {
       const found = await this.#cattr.tasksById(missing).catch((error) => {
         if (error.kind !== 'refused') throw error;

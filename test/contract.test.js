@@ -213,10 +213,45 @@ test('the last record is the one that starts last', async () => {
   await cattr.remove(last.id);
 });
 
+test('the last uses come from the records that start last, each task once', async () => {
+  const future = startOfDay(Date.now(), 400);
+  await cattr.record(first.id, future, future + 60 * SECOND);
+  await cattr.record(second.id, future + 90 * SECOND, future + 100 * SECOND);
+  await cattr.record(first.id, future + 120 * SECOND, future + 180 * SECOND);
+  const uses = await cattr.uses();
+  assert.deepEqual(uses.slice(0, 2), [
+    [first.id, future + 180 * SECOND],
+    [second.id, future + 100 * SECOND],
+  ]);
+  assert.equal(new Set(uses.map(([id]) => id)).size, uses.length);
+  for (const { id } of await cattr.records(future, future + 180 * SECOND)) await cattr.remove(id);
+});
+
+test('the groups come in the order of the tree, and each project tells its own', async (t) => {
+  if (fake) {
+    fake.groups = [
+      { id: 7, name: 'Customers' },
+      { id: 9, name: 'Abroad', parent: 7 },
+    ];
+    fake.groupOf = { 1: 9 };
+    t.after(() => Object.assign(fake, { groups: [], groupOf: {} }));
+  }
+  const groups = await cattr.groups();
+  if (!groups.length) return t.skip('this server has no group of projects');
+  const before = new Set();
+  for (const { id, name, parent } of groups) {
+    assert.ok(typeof id === 'number' && name);
+    assert.ok(parent === undefined || before.has(parent), 'a group comes after the one that it is in');
+    before.add(id);
+  }
+  for (const { group } of await cattr.projects()) assert.ok(group === undefined || before.has(group));
+  assert.ok((await cattr.projects()).some(({ group }) => group));
+});
+
 test('a new task is open, belongs to the user and accepts records', async () => {
   const projects = await cattr.projects();
   const project = projects.find(({ id }) => id === first.projectId);
-  assert.deepEqual(project, { id: first.projectId, name: first.project });
+  assert.deepEqual([project.id, project.name], [first.projectId, first.project]);
   const task = { name: `Contract test ${Date.now()}`, projectId: project.id };
   const id = await cattr.createTask({ ...task, description: 'One line\nand another' });
   const stored = { ...task, id, project: project.name };
@@ -331,9 +366,10 @@ test('the closed tasks come in pages, the last one to change first, by words and
   const [rest, end] = await read({ limit: 2, offset: 2 });
   assert.deepEqual([start, more, end], [all.slice(0, 2), true, false]);
   assert.deepEqual(rest, all.slice(2));
-  assert.deepEqual(await read({ projectId: first.projectId }), [all, false]);
-  const other = (await cattr.projects()).find(({ id }) => id !== first.projectId);
-  if (other) assert.deepEqual(await read({ projectId: other.id }), [[], false]);
+  assert.deepEqual(await read({ projectIds: [first.projectId] }), [all, false]);
+  const others = (await cattr.projects()).map(({ id }) => id).filter((id) => id !== first.projectId);
+  assert.deepEqual(await read({ projectIds: others }), [[], false]);
+  assert.deepEqual(await read({ projectIds: [...others, first.projectId] }), [all, false]);
   assert.deepEqual(await read({ words: stamp.toUpperCase() }), [all, false], 'capital letters do not matter');
   assert.deepEqual(await read({ words: `${stamp} no` }), [[], false], 'it is one piece of text');
 });

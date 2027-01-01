@@ -8,6 +8,12 @@ export const browser = new Store(localStorage, 'cattr-timer');
 export const language = pick([browser.get('language') ?? '', ...navigator.languages]);
 export const text = languages[language];
 
+/** The alphabetical order of the language of the person, where 2 comes before 10. */
+export const { compare } = new Intl.Collator(language, { numeric: true, sensitivity: 'base' });
+
+/** The order of the tasks: the ones of a project together. */
+export const byProject = (a, b) => compare(a.project, b.project) || compare(a.name, b.name);
+
 /** With the habits of the country, such as the hours in 12 or 24, even if the texts are in another language. */
 const locale = navigator.languages.find((tag) => tag.startsWith(language)) ?? language;
 const { hourCycle } = new Intl.DateTimeFormat(navigator.language, { timeStyle: 'short' }).resolvedOptions();

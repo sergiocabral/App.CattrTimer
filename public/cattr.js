@@ -4,6 +4,8 @@ import { DAY, SECOND } from './time.js';
 
 const PATIENCE = 15 * SECOND;
 const GONE = ['interval_already_deleted', 'page_not_found'];
+/** How many records tell which tasks were the last ones in use. */
+const LATEST = 100;
 /** The own computer and the numbers of the local networks. */
 const PRIVATE = /^(localhost$|\[::1\]|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 /** The names that only exist inside a network. No public address ends like them. */
@@ -168,14 +170,14 @@ export class Cattr {
 
   /**
    * The closed tasks assigned to the user, the last one to change first: `limit` of them, after the first `offset`.
-   * `words` is a piece of the name of the task or of its project, and `projectId` leaves one project only. `more`
+   * `words` is a piece of the name of the task or of its project, and `projectIds` leaves only some projects. `more`
    * tells that there are others after these.
    */
-  async closedTasks({ words, projectId, limit = 50, offset = 0 } = {}) {
+  async closedTasks({ words, projectIds, limit = 50, offset = 0 } = {}) {
     const where = {
       'users.id': ['=', [this.#userId]],
       'status.active': ['=', 0],
-      ...(projectId && { project_id: ['=', projectId] }),
+      ...(projectIds && { project_id: ['in', projectIds] }),
     };
     const tasks = await this.#call('tasks/list', {
       where,
@@ -215,7 +217,18 @@ export class Cattr {
   /** The projects where a task may be created. Cattr hides the ones that the user does not take part in. */
   async projects() {
     const projects = await this.#call('projects/list', { where: { source: ['=', 'internal'] } });
-    return projects.map(({ id, name }) => ({ id, name }));
+    return projects.map(({ id, name, group }) => ({ id, name, ...(group && { group }) }));
+  }
+
+  /** The groups of projects, each one after the group that it is in, which is its `parent`. */
+  async groups() {
+    try {
+      const groups = await this.#call('project-groups/list', {});
+      return groups.map(({ id, name, parent_id: parent }) => ({ id, name, ...(parent && { parent }) }));
+    } catch (error) {
+      if (error.kind !== 'refused') throw error;
+      return []; // Who may not see the groups still has the projects.
+    }
   }
 
   /** Stores an open task for the user. Cattr takes one without a status too, and then no list shows it. */
@@ -346,6 +359,17 @@ export class Cattr {
     const query = { where: { user_id: ['=', this.#userId] }, orderBy: ['start_at', 'desc'], limit: 1 };
     const [record] = await this.#call('time-intervals/list', query);
     return record && toRecord(record);
+  }
+
+  /** When each of the last tasks was in use, as the latest records tell: `[taskId, time]`. */
+  async uses() {
+    const query = { where: { user_id: ['=', this.#userId] }, orderBy: ['start_at', 'desc'], limit: LATEST };
+    const uses = new Map();
+    for (const record of await this.#call('time-intervals/list', query)) {
+      const { taskId, to } = toRecord(record);
+      uses.set(taskId, Math.max(to, uses.get(taskId) ?? 0));
+    }
+    return [...uses];
   }
 
   /**

@@ -21,9 +21,10 @@ Open [http://localhost:3000](http://localhost:3000) and sign in with the address
 
 - Click on the time of a task to start it, and again to stop it. The others go on.
 - The button at the bottom stops them all, and for 20 seconds one click starts them again.
-- The tabs show all the tasks, the ones with time today or only what is running. The search looks in all of them.
+- The tabs show all the tasks, the recent ones or only what is running. The recent ones are the last five open tasks that you used and everything from the last 24 hours. The search looks in all of them.
+- The filter leaves one project, or a group of projects with all that is inside it, and goes with you from one view to the other. What is running stays in sight anyway.
 - The switch beside the search, with a clock and a list, leads to the view of the tasks: there you close, reopen, edit and create them. It leads back too, and so does `Esc`.
-- The star keeps a task at the top of the list.
+- The star keeps a task at the top of the list. The others come by project and by name.
 - The button with the arrow opens the app in a small window. Chrome and Edge can also install it.
 - The settings have a light and a dark theme, and English and Portuguese.
 - What you do in one device shows up in the others within 10 seconds.
@@ -64,12 +65,12 @@ To run several, whoever manages the server has to change one validation rule. In
   <img src="./docs/tasks.png" width="440" alt="The view of the tasks: the tabs Open and Closed, a filter by project, and a pencil and a button Close in each task">
 </picture>
 
-The view of the tasks has the open ones and the closed ones, the last one to change first, with a filter by project. The search looks in the two kinds at once.
+The view of the tasks has the open ones, by project and by name, and the closed ones, the last one to change first. The search looks in the two kinds at once.
 
 - **Close** takes a task out of the timer. If it is running, it stops and its time is recorded. For 20 seconds one click undoes it.
 - **Reopen** brings a closed task back, and one click starts it.
 - The pencil changes the name, the project and the description. The priority, the due date and the people of the task stay as they are in Cattr.
-- **New task** creates one in a project that already exists. It is open and belongs to you, and Cattr decides in which projects you may do it. In the timer, writing a name in the search and pressing Enter does the same.
+- **New task** creates one in a project that already exists, the one of the filter if there is one. It is open and belongs to you, and Cattr decides in which projects you may do it. In the timer, writing a name in the search and pressing Enter does the same.
 
 The app does not repeat a task. If you already have one with the same name in the project, it uses that one, and reopens it if it is closed. A search of the timer that finds no open task shows the closed ones with those words.
 
@@ -101,7 +102,7 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 | ----------------------------------------- | --------------------------------------------------------------- |
 | Server address, e-mail and settings       | In your browser                                                 |
 | Access to Cattr, received at the sign-in  | In your browser, until you sign out                             |
-| A copy of your tasks and of today's hours | In your browser, until you sign out                             |
+| A copy of your tasks and of recent hours  | In your browser, until you sign out                             |
 | Clicks that Cattr has not received yet    | In your browser, until it does                                  |
 | Password                                  | In the password manager of the browser, if you accept its offer |
 | Running tasks and records                 | In Cattr                                                        |

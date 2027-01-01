@@ -942,6 +942,77 @@ test('a task with time today keeps its name after it is closed in the panel', as
   assert.deepEqual(browser.tracker.others, [], 'another day, another list');
 });
 
+test('the last use of a task comes from its records, from the clicks and from what other devices run', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  const used = (taskId) => {
+    const time = tracker.state().used.get(taskId);
+    return time === undefined ? undefined : (time - clock.zero) / SECOND;
+  };
+  const day = 24 * 3600;
+  const from = (seconds) => clock.zero + seconds * SECOND;
+  cattr.records.push({ id: 90, task_id: 2, user_id: 2, from: from(-3 * day), to: from(-3 * day + 60) });
+  // It was added by hand, after the other one.
+  cattr.records.push({ id: 91, task_id: 2, user_id: 2, from: from(-9 * day), to: from(-9 * day + 60) });
+  cattr.records.push({ id: 92, task_id: 6, user_id: 2, from: from(-20 * 3600), to: from(-19 * 3600) });
+  await tracker.load();
+  assert.deepEqual([used(1), used(2), used(6)], [undefined, -3 * day + 60, -19 * 3600]);
+  const closed = { id: 6, name: 'Old closed task', project: 'Internal tools', projectId: 2 };
+  assert.deepEqual(tracker.others, [closed], 'a closed task of the last day still has a name');
+
+  const started = tracker.start(1);
+  clock.pass(30);
+  assert.equal(used(1), 30, 'it is in use while it runs');
+  await started;
+  const stopped = tracker.stop([1]);
+  clock.pass(30);
+  assert.equal(used(1), 30);
+  await stopped;
+  assert.equal(used(1), 30, 'the click left, and the moment stays');
+  const phone = await device(cattr, clock);
+  await phone.tracker.start(3);
+  await tracker.sync();
+  clock.pass(60);
+  await phone.tracker.stop([3]);
+  await tracker.sync();
+  assert.equal(used(3), 60, 'since the last time that it was seen running');
+  await tracker.load();
+  assert.equal(used(3), 120);
+
+  // What was deleted in the panel was not a use.
+  for (const record of cattr.records) if (record.task_id === 2) record.removed = true;
+  clock.pass(1);
+  await tracker.load();
+  assert.equal(used(2), undefined);
+  clock.pass(6 * 3600);
+  await tracker.load();
+  assert.deepEqual(tracker.others, [], 'one day later it is not recent anymore');
+});
+
+test('the projects come with their groups, and without them too', async (t) => {
+  const { cattr, browser } = await setup(t);
+  const { tracker } = browser;
+  assert.deepEqual([tracker.projects.length, tracker.groups], [2, []]);
+  cattr.groups = [
+    { id: 1, name: 'Customers' },
+    { id: 2, name: 'Abroad', parent: 1 },
+  ];
+  cattr.groupOf = { 2: 2 };
+  await tracker.load();
+  assert.deepEqual(tracker.groups, cattr.groups);
+  assert.deepEqual(tracker.projects, [
+    { id: 1, name: 'Website' },
+    { id: 2, name: 'Internal tools', group: 2 },
+  ]);
+  // Without an answer there are the ones from before, and who may not see the groups has the projects.
+  cattr.trouble = (path) => (path === 'project-groups/list' ? 500 : undefined);
+  assert.equal(await tracker.load(), true);
+  assert.equal(tracker.groups.length, 2);
+  cattr.trouble = (path) => (path === 'project-groups/list' ? 403 : undefined);
+  await tracker.load();
+  assert.deepEqual([tracker.projects.length, tracker.groups], [2, []]);
+});
+
 const isMark = (path, body) => path === 'time-intervals/create' && Boolean(body.mouse_fill);
 const isRecord = (path, body) => path === 'time-intervals/create' && !body.mouse_fill && body.task_id !== 0;
 
