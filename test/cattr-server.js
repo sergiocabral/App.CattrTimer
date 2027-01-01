@@ -13,10 +13,16 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       { id: 3, full_name: 'Leo Prado', email: 'leo@example.org', password: 'secret' },
     ],
     projects: { 1: 'Website', 2: 'Internal tools' },
+    /** The groups of the projects, each one after its parent, as in `{ id: 1, name: 'Customers', parent: null }`. */
+    groups: [],
+    /** The group of each project that is in one. */
+    groupOf: {},
     /** Projects that everybody sees and where nobody may create tasks. */
     closedProjects: [],
     /** Who manages the projects. In Cattr, only they change a task that is there. */
     managers: [2],
+    /** Who may add time by hand. */
+    byHand: [2],
     statuses: [
       { id: 1, name: 'Open', active: true, order: 1 },
       { id: 2, name: 'Closed', active: false, order: 2 },
@@ -42,7 +48,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
      * and the code. `page` is what a proxy shows with Cattr down.
      */
     trouble: () => undefined,
-    /** Receives the path. The answer, which is ready by then, waits for the promise that it returns. */
+    /** Receives the path and the body. The answer, which is ready by then, waits for the promise that it returns. */
     hold: () => undefined,
     /** The records of a user, without the removed ones, as `[task, from, to]` in seconds since `zero`. */
     history: (zero, userId = 2) =>
@@ -64,6 +70,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       activity_fill: record.activity_fill ?? null,
       mouse_fill: record.mouse_fill ?? null,
       keyboard_fill: record.keyboard_fill ?? null,
+      is_manual: Boolean(record.is_manual),
       ...(relations?.includes('task.project') && {
         task: showTask(task),
       }),
@@ -108,7 +115,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       const [, ids] = where.id ?? [];
       const [, [assigned] = []] = where['users.id'] ?? [];
       const [, active] = where['status.active'] ?? [];
-      const [, project] = where.project_id ?? [];
+      const [, projects] = where.project_id ?? [];
       const piece = search?.query.toLowerCase();
       const text = ({ name, project: id }) =>
         [name, search.fields.includes('project.name') ? cattr.projects[id] : ''].join('\n').toLowerCase();
@@ -117,7 +124,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
           (!ids || ids.includes(task.id)) &&
           (assigned === undefined || task.users.includes(assigned)) &&
           (active === undefined || task.open === Boolean(active)) &&
-          (project === undefined || task.project === project) &&
+          (!projects || projects.includes(task.project)) &&
           (!piece || text(task).includes(piece)),
       );
       // Only the order that the app asks for: the last one to change first.
@@ -192,7 +199,16 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
     },
     'projects/list': () => [
       200,
-      Object.entries(cattr.projects).map(([id, name]) => ({ id: Number(id), name, source: 'internal' })),
+      Object.entries(cattr.projects).map(([id, name]) => ({
+        id: Number(id),
+        name,
+        source: 'internal',
+        group: cattr.groupOf[id] ?? null,
+      })),
+    ],
+    'project-groups/list': () => [
+      200,
+      cattr.groups.map(({ id, name, parent = null }) => ({ id, name, parent_id: parent })),
     ],
     'priorities/list': () => [200, ['Low', 'Normal', 'High'].map((name, index) => ({ id: index + 1, name }))],
     'statuses/list'({ where = {}, limit }) {
@@ -235,6 +251,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       if (taken && trouble !== 'race') fields.end_at = ['The time for this interval already exists.'];
       if (body.activity_fill > 100) fields.activity_fill = ['The activity fill must be between 0 and 100.'];
       if (Object.keys(fields).length) return invalid(fields);
+      if (body.is_manual && !cattr.byHand.includes(userId)) return forbidden;
       const record = { ...body, id: cattr.records.length + 1, user_id: userId, from, to };
       cattr.records.push(record);
       return [200, show(record)];
@@ -294,7 +311,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
     }
     const result = routes[path]?.(body, userId, token, trouble) ?? [404, { code: 'http.request.not_found' }];
     if (trouble === 'lose') return request.socket.destroy();
-    await cattr.hold(path);
+    await cattr.hold(path, body);
     answer(result);
   });
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));

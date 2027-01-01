@@ -1,14 +1,18 @@
+import { addTimeForm } from './add-time.js';
 import { presenceAlert } from './alert.js';
 import { Beeper } from './beeper.js';
 import { Cattr } from './cattr.js';
 import { closedTasks } from './closed.js';
 import { ComputerUse } from './computer.js';
-import { $, browser, hasMouse, label, text, when, write } from './dom.js';
+import { $, browser, hasMouse, label, named, refusal, text, when, write } from './dom.js';
+import { projectFilter } from './filter.js';
 import { taskList } from './list.js';
 import { windowLock } from './lock.js';
 import { newTaskForm } from './new-task.js';
+import { noteForm } from './note.js';
 import { showNotices } from './notices.js';
 import { Presence } from './presence.js';
+import { reportPage } from './report-page.js';
 import { settingsPage } from './settings.js';
 import { taskManager } from './tasks.js';
 import { MINUTE, SECOND, clock } from './time.js';
@@ -17,7 +21,7 @@ import { Tracker } from './tracker.js';
 const PACE = 10 * SECOND;
 const HIDDEN_PACE = MINUTE;
 const TASKS_PACE = 5 * MINUTE;
-/** How long the button that undoes "Stop all" stays, and a message about a task that closed or opened. */
+/** How long a message about what was done stays, with the button that undoes it. */
 const REGRET = 20 * SECOND;
 /** How long the sign-out waits for Cattr. Forgetting the access in this browser is what matters more. */
 const FAREWELL = 3 * SECOND;
@@ -49,10 +53,11 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   let loading;
   let stopped;
   let badge = 0;
-  /** The view on the screen: the `timer` or the `tasks`. */
+  /** The view on the screen: the `timer`, the `tasks` or the `report`. */
   let view = 'timer';
   /** A message that goes away by itself. */
   let said;
+  let told = 0;
   /** The tasks with a change on its way to Cattr. */
   const busy = new Set();
 
@@ -70,13 +75,25 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     change: () => show(),
   });
   const closed = closedTasks({ tracker, change: () => show() });
+  const filter = projectFilter({
+    tracker,
+    store,
+    closed,
+    change() {
+      views[view].rearrange();
+      $('#view').scrollTop = 0;
+    },
+  });
   const list = taskList({
     tracker,
     store,
+    filter,
     memory: small ? 'small-tab' : 'tab',
     on: () => view === 'timer',
     change: () => show(),
     create: (words) => newTask.open(words),
+    note: (task) => (task.locked ? tell(text.mayNotChange, [], true) : note.open(task)),
+    addTime: (task) => addTime.open(task),
     closed,
     busy,
     reopen: (task) => reopenTask(task).then((opened) => opened && view === 'timer' && list.reveal(task.id)),
@@ -87,7 +104,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   });
   const manager = taskManager({
     tracker,
-    store,
+    filter,
     closed,
     busy,
     on: () => view === 'tasks',
@@ -97,14 +114,22 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     close: closeTask,
     reopen: reopenTask,
     refuse: () => tell(text.mayNotChange, [], true),
-    leave() {
-      setView('timer');
-      $('#swap').focus();
-    },
+    leave: goBack,
   });
+  const report = reportPage({
+    tracker,
+    filter,
+    store,
+    person: session.user.name,
+    on: () => view === 'report',
+    change: () => show(),
+    leave: goBack,
+  });
+  const views = { timer: list, tasks: manager, report };
   const newTask = newTaskForm({
     tracker,
     store,
+    filter,
     done(id, start, reused) {
       if (reused) {
         closed.forget(id);
@@ -120,6 +145,11 @@ export async function openTimer({ session, store, version, leave, reopen }) {
       show();
     },
   });
+  const note = noteForm({
+    tracker,
+    done: (task, undo) => tellDone(text.noted(named(task)), task, undo),
+  });
+  const addTime = addTimeForm({ tracker, done: (task, message, undo) => tellDone(message, task, undo) });
   const settings = settingsPage({
     session,
     version,
@@ -160,36 +190,39 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     if (count !== badge) navigator.setAppBadge?.((badge = count)).catch(() => {});
   }
 
-  function nameOf(id) {
-    const { name = `#${id}`, project } =
-      [...tracker.tasks, ...tracker.others].find((task) => task.id === id) ?? {};
-    return `“${name}”${project ? ` (${project})` : ''}`;
-  }
-
-  const named = ({ name, project }) => `“${name}”${project ? ` (${project})` : ''}`;
+  const nameOf = (id) =>
+    named([...tracker.tasks, ...tracker.others].find((task) => task.id === id) ?? { name: `#${id}` });
 
   function tell(message, actions = [], problem = false) {
     const forget = (action) => () => ((said = undefined), action());
     said = {
       until: Date.now() + REGRET,
-      notice: { message, actions: actions.map(([caption, action]) => [caption, forget(action)]), problem },
+      notice: {
+        // The same words may be about another thing, which is the one that the button undoes.
+        key: (told += 1),
+        message,
+        actions: actions.map(([caption, action]) => [caption, forget(action)]),
+        problem,
+      },
     };
     show();
   }
 
-  function why(task, error) {
-    if (error.kind !== 'refused') return text.noAnswerFor(named(task));
-    const reason = {
-      'authorization.forbidden': text.mayNotChange,
-      'task-gone': text.taskGone,
-      'no-closed-status': text.noClosedStatus,
-      'no-open-status': text.noOpenStatus,
-    }[error.code];
-    return text.notChanged(named(task), reason ?? error.reason);
+  const why = (task, error) =>
+    error.kind === 'refused' ? text.notChanged(named(task), refusal(error)) : text.noAnswerFor(named(task));
+
+  /** Tells what was done to a task, with the button that undoes it, which comes back if Cattr does not answer. */
+  function tellDone(message, task, undo) {
+    const actions = [[text.undo, back]];
+    async function back() {
+      const job = () => undo().then(() => (said = undefined));
+      await act({ ...task, locked: false }, job, actions);
+    }
+    tell(message, actions);
   }
 
-  /** One change of a task at a time. Returns whether Cattr took it. */
-  async function act(task, job) {
+  /** One change of a task at a time. Returns whether Cattr took it. The `actions` go with the message if it did not. */
+  async function act(task, job, actions = []) {
     if (busy.has(task.id)) return false;
     if (task.locked) return (tell(text.mayNotChange, [], true), false);
     busy.add(task.id);
@@ -198,7 +231,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
       await job();
       return true;
     } catch (error) {
-      if (error.kind !== 'denied') tell(why(task, error), [], true);
+      if (error.kind !== 'denied') tell(why(task, error), actions, true);
       return false;
     } finally {
       busy.delete(task.id);
@@ -233,11 +266,23 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   function setView(next) {
     view = next;
     $('#timer').dataset.view = view;
-    label($('#swap'), view === 'timer' ? text.toTasks : text.toTimer);
+    for (const button of $('#views').children) button.ariaCurrent = String(button.value === view);
     $('#view').scrollTop = 0;
-    if (view === 'tasks') manager.enter();
-    else list.rearrange();
+    scrollTo(0, 0); // The report is the only one that scrolls the whole page.
+    if (view === 'timer') list.rearrange();
+    else views[view].enter();
     show();
+  }
+
+  /** In a tiny window only the button of the next view is there. */
+  function focusSwitch() {
+    const places = [...$('#views').children].filter((button) => button.offsetParent);
+    (places.find((button) => button.value === view) ?? places[0]).focus();
+  }
+
+  function goBack() {
+    setView('timer');
+    focusSwitch();
   }
 
   function explain({ type, click, taskId, at, from, to, code, reason }) {
@@ -306,7 +351,8 @@ export async function openTimer({ session, store, version, leave, reopen }) {
     const state = tracker.state();
     showCount(state.running.size, showAlert(state.running));
     if (document.hidden) return;
-    (view === 'timer' ? list : manager).show(state, Boolean(store.get('tasks')));
+    views[view].show(state, Boolean(store.get('tasks')));
+    filter.show();
     showFooter(state);
     showWait();
     showNotices(notices(state), show);
@@ -315,6 +361,7 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   function load() {
     synced = loaded = Date.now();
     if (view === 'tasks') closed.again();
+    if (view === 'report') report.again();
     $('#refresh-all').classList.add('busy');
     loading ??= tracker.load().finally(() => {
       loading = undefined;
@@ -362,7 +409,12 @@ export async function openTimer({ session, store, version, leave, reopen }) {
   $('#sum').title = text.sum;
   $('#stop-all').onclick = stopAll;
   $('#refresh-all').onclick = load;
-  $('#swap').onclick = () => setView(view === 'timer' ? 'tasks' : 'timer');
+  $('#views').onclick = ({ target }) => {
+    const button = target.closest('button');
+    if (!button) return;
+    setView(button.value);
+    focusSwitch();
+  };
   setView('timer');
   $('#open-settings').onclick = () => settings.open();
   $('#open-window').hidden = small || !hasMouse();

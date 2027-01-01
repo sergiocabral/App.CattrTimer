@@ -21,6 +21,18 @@ const {
 let day;
 const at = (seconds) => day + (10 * 3600 + seconds) * SECOND;
 
+// Cattr takes 120 requests a minute from each person, and a whole run as a manager needs more.
+if (real) {
+  const { fetch } = globalThis;
+  const asked = [];
+  globalThis.fetch = async (...request) => {
+    while (Date.now() - (asked.at(-110) ?? 0) < 61 * SECOND)
+      await new Promise((next) => setTimeout(next, 250));
+    asked.push(Date.now());
+    return fetch(...request);
+  };
+}
+
 let fake;
 let server;
 let session;
@@ -213,18 +225,54 @@ test('the last record is the one that starts last', async () => {
   await cattr.remove(last.id);
 });
 
+test('the last uses come from the records that start last, each task once', async () => {
+  const future = startOfDay(Date.now(), 400);
+  await cattr.record(first.id, future, future + 60 * SECOND);
+  await cattr.record(second.id, future + 90 * SECOND, future + 100 * SECOND);
+  await cattr.record(first.id, future + 120 * SECOND, future + 180 * SECOND);
+  const uses = await cattr.uses();
+  assert.deepEqual(uses.slice(0, 2), [
+    [first.id, future + 180 * SECOND],
+    [second.id, future + 100 * SECOND],
+  ]);
+  assert.equal(new Set(uses.map(([id]) => id)).size, uses.length);
+  for (const { id } of await cattr.records(future, future + 180 * SECOND)) await cattr.remove(id);
+});
+
+test('the groups come in the order of the tree, and each project tells its own', async (t) => {
+  if (fake) {
+    fake.groups = [
+      { id: 7, name: 'Customers' },
+      { id: 9, name: 'Abroad', parent: 7 },
+    ];
+    fake.groupOf = { 1: 9 };
+    t.after(() => Object.assign(fake, { groups: [], groupOf: {} }));
+  }
+  const groups = await cattr.groups();
+  if (!groups.length) return t.skip('this server has no group of projects');
+  const before = new Set();
+  for (const { id, name, parent } of groups) {
+    assert.ok(typeof id === 'number' && name);
+    assert.ok(parent === undefined || before.has(parent), 'a group comes after the one that it is in');
+    before.add(id);
+  }
+  for (const { group } of await cattr.projects()) assert.ok(group === undefined || before.has(group));
+  assert.ok((await cattr.projects()).some(({ group }) => group));
+});
+
 test('a new task is open, belongs to the user and accepts records', async () => {
   const projects = await cattr.projects();
   const project = projects.find(({ id }) => id === first.projectId);
-  assert.deepEqual(project, { id: first.projectId, name: first.project });
+  assert.deepEqual([project.id, project.name], [first.projectId, first.project]);
   const task = { name: `Contract test ${Date.now()}`, projectId: project.id };
   const id = await cattr.createTask({ ...task, description: 'One line\nand another' });
-  const stored = { ...task, id, project: project.name };
+  const stored = { ...task, id, project: project.name, ...(first.locked && { locked: true }) };
   assert.deepEqual(
     (await cattr.tasks()).find((one) => one.id === id),
-    { ...stored, ...(first.locked && { locked: true }) },
+    stored,
   );
   assert.deepEqual(await cattr.tasksById([id]), [stored]);
+  assert.deepEqual(await cattr.describedTasks([id]), [{ ...stored, description: 'One line\nand another' }]);
   const mark = await cattr.mark(id, at(3000));
   await cattr.remove(mark.id);
 
@@ -272,6 +320,14 @@ test('a task closes, opens again and changes with its priority and its due date'
   assert.deepEqual(await cattr.task(id), { ...task, name: `${name} again`, description: 'Kept' });
   await cattr.editTask(id, { description: 'One line\nand another' });
   assert.deepEqual(await kept(), [high, '2031-05-20', 'One line\nand another']);
+  // The editor of the panel writes HTML, and Cattr keeps what it receives.
+  const html = '<p>One <strong>line</strong> &amp; another</p><ul><li>- 1 &lt; 2</li></ul>';
+  for (const text of [html, 'One <b> & "two"\n- 2027-01-31: três', '<p><br></p>']) {
+    let before;
+    await cattr.editTask(id, { description: (now) => ((before = now), text) });
+    assert.ok(before);
+    assert.deepEqual(await kept(), [high, '2031-05-20', text]);
+  }
   await assert.rejects(cattr.editTask(id, { name: `${name} again`, projectId: 2 ** 30 }), {
     kind: 'refused',
     code: 'validation_failed',
@@ -290,8 +346,6 @@ test('a task closes, opens again and changes with its priority and its due date'
 
 test('a task that closes while it runs keeps its mark and accepts its hours', async (t) => {
   if (first.locked) return t.skip('this user does not manage the project');
-  // Cattr takes 120 requests a minute from each person, and a whole run as a manager needs more.
-  if (real) await new Promise((resolve) => setTimeout(resolve, 60 * SECOND));
   const id = await cattr.createTask({ name: `Contract running ${Date.now()}`, projectId: first.projectId });
   const mark = await cattr.mark(id, at(4000));
   await cattr.closeTask(id);
@@ -331,9 +385,10 @@ test('the closed tasks come in pages, the last one to change first, by words and
   const [rest, end] = await read({ limit: 2, offset: 2 });
   assert.deepEqual([start, more, end], [all.slice(0, 2), true, false]);
   assert.deepEqual(rest, all.slice(2));
-  assert.deepEqual(await read({ projectId: first.projectId }), [all, false]);
-  const other = (await cattr.projects()).find(({ id }) => id !== first.projectId);
-  if (other) assert.deepEqual(await read({ projectId: other.id }), [[], false]);
+  assert.deepEqual(await read({ projectIds: [first.projectId] }), [all, false]);
+  const others = (await cattr.projects()).map(({ id }) => id).filter((id) => id !== first.projectId);
+  assert.deepEqual(await read({ projectIds: others }), [[], false]);
+  assert.deepEqual(await read({ projectIds: [...others, first.projectId] }), [all, false]);
   assert.deepEqual(await read({ words: stamp.toUpperCase() }), [all, false], 'capital letters do not matter');
   assert.deepEqual(await read({ words: `${stamp} no` }), [[], false], 'it is one piece of text');
 });
@@ -349,6 +404,31 @@ test('what a user may not change is told with the task', async () => {
     fake.managers = [2];
   }
   assert.equal((await cattr.task(first.id)).locked, first.locked);
+});
+
+test('time by hand is a record as the others, if the person may add it', async (t) => {
+  const hand = await cattr.record(first.id, at(5000), at(5600), true).catch((error) => error);
+  if (real && hand.code === 'authorization.forbidden') return t.skip('this user may not add time by hand');
+  assert.deepEqual([hand.taskId, hand.from, hand.to], [first.id, at(5000), at(5600)]);
+  const counted = await cattr.record(first.id, at(5700), at(5760));
+  const marked = (await cattr.records(at(5000), at(5760))).map(({ id, byHand = false }) => [id, byHand]);
+  assert.deepEqual(
+    marked.sort(([a], [b]) => a - b),
+    [
+      [hand.id, true],
+      [counted.id, false],
+    ],
+  );
+  await cattr.remove(counted.id);
+  const [record] = (
+    await ask('time-intervals/list', { where: { id: ['=', hand.id], user_id: ['=', session.user.id] } })
+  ).filter(({ id }) => id === hand.id);
+  assert.equal(Boolean(record.is_manual), true);
+  await cattr.remove(hand.id);
+  if (!fake) return;
+  fake.byHand = [];
+  await assert.rejects(cattr.record(first.id, at(5000), at(5600), true), { code: 'authorization.forbidden' });
+  fake.byHand = [2];
 });
 
 test('a refusal says why', async () => {

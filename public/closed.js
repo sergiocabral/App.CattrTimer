@@ -20,10 +20,10 @@ export function closedTasks({ tracker, change }) {
 
   async function read(limit, offset = 0) {
     const mine = ++turn;
-    const { piece: words, projectId } = asked;
+    const { piece: words, projectIds } = asked;
     reading = true;
     try {
-      const found = await tracker.closed({ words, projectId, limit, offset });
+      const found = await tracker.closed({ words, projectIds, limit, offset });
       if (mine !== turn) return;
       const known = new Set(offset ? tasks.map(({ id }) => id) : []);
       tasks = [...(offset ? tasks : []), ...found.tasks.filter(({ id }) => !known.has(id))];
@@ -40,16 +40,16 @@ export function closedTasks({ tracker, change }) {
     }
   }
 
-  /** Asks Cattr only when the question changes: `words` and `projectId`. While the person types, it waits a rest. */
-  function ask({ words = '', projectId } = {}) {
+  /** Asks Cattr only when the question changes: `words` and `projectIds`. While the person types, it waits a rest. */
+  function ask({ words = '', projectIds } = {}) {
     const piece = plain(longest(words));
-    if (asked && asked.projectId === projectId) {
+    if (asked && String(asked.projectIds) === String(projectIds)) {
       if (asked.piece === piece) return;
       // Everything with the shorter piece came, and what has the longer one is among it.
       if (state === 'ready' && !more && !reading && piece.includes(asked.piece)) return;
     }
     const typing = Boolean(asked && piece);
-    asked = { piece, projectId };
+    asked = { piece, projectIds };
     tasks = [];
     more = false;
     state = 'loading';
@@ -75,7 +75,7 @@ export function closedTasks({ tracker, change }) {
     },
     /** A task that was just closed is the first one. */
     add(task) {
-      if (state !== 'ready' || (asked.projectId && asked.projectId !== task.projectId)) return;
+      if (state !== 'ready' || asked.projectIds?.includes(task.projectId) === false) return;
       tasks = [{ ...task, closed: true }, ...tasks.filter(({ id }) => id !== task.id)];
     },
     get tasks() {

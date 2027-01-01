@@ -1,25 +1,29 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { after, before, describe, test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import * as playwright from 'playwright';
 import { createApp } from '../../src/server.js';
-import { startOfDay } from '../../public/time.js';
+import { dayOf, startOfDay, timeAt } from '../../public/time.js';
 import { startCattr } from '../cattr-server.js';
 
 const MINUTE = 60_000;
 // Without the transitions, a color is the final one as soon as it changes.
 const DESKTOP = { viewport: { width: 460, height: 620 }, reducedMotion: 'reduce' };
 const PHONE = { viewport: { width: 360, height: 700 }, reducedMotion: 'reduce', hasTouch: true };
+/** Scrollbars take room in the browser of a person, and in a test they hide. Only this one can show them. */
+const WITH_SCROLLBARS = { chromium: { ignoreDefaultArgs: ['--hide-scrollbars'] } };
 
 /** The whole app in a real browser, against the small Cattr of the tests. */
 export function suite(engine) {
-  describe(engine, { concurrency: 4, timeout: 3 * MINUTE }, () => {
+  describe(engine, { concurrency: 4, timeout: 5 * MINUTE }, () => {
     let browser;
     let app;
     let address;
 
     before(async () => {
-      browser = await playwright[engine].launch();
+      browser = await playwright[engine].launch(WITH_SCROLLBARS[engine]);
       app = createApp().listen(0, '127.0.0.1');
       await once(app, 'listening');
       address = `http://127.0.0.1:${app.address().port}/`;
@@ -209,13 +213,17 @@ export function suite(engine) {
       const { cattr, signedIn } = await setup(t);
       const { page } = await signedIn();
       const names = page.locator('#tasks .name');
-      assert.deepEqual(await names.allTextContents(), [
-        'Fix the mobile menu',
-        'Read the server logs',
-        'Review the checkout flow',
-        'Update the deploy script',
-        'Write the API tests',
-      ]);
+      assert.deepEqual(
+        await names.allTextContents(),
+        [
+          'Read the server logs',
+          'Update the deploy script',
+          'Fix the mobile menu',
+          'Review the checkout flow',
+          'Write the API tests',
+        ],
+        'the ones of a project together',
+      );
       const all = page.locator('#stop-all');
       assert.equal(await all.getAttribute('aria-disabled'), 'true');
 
@@ -257,7 +265,7 @@ export function suite(engine) {
       assert.deepEqual((await names()).slice(0, 3), [
         'Write the API tests',
         'Read the server logs',
-        'Fix the mobile menu',
+        'Update the deploy script',
       ]);
       await page.fill('#search', 'WEBSITE thé');
       assert.deepEqual(await names(), [
@@ -385,7 +393,7 @@ export function suite(engine) {
       assert.equal(await page.getAttribute('html', 'lang'), 'en');
     });
 
-    test('the tabs show what has time today and what is running', async (t) => {
+    test('the tabs show what was in use and what is running', async (t) => {
       const { signedIn } = await setup(t);
       const { page } = await signedIn();
       const names = () => page.locator('#tasks .name').allTextContents();
@@ -394,8 +402,8 @@ export function suite(engine) {
       await time(page, 'Fix the mobile menu').click();
       await page.waitForFunction(() => document.querySelector('#total').textContent >= '00:00:04');
       await time(page, 'Fix the mobile menu').click();
-      await tab('Today').check();
-      assert.deepEqual(await names(), ['Fix the mobile menu', 'Read the server logs']);
+      await tab('Recent').check();
+      assert.deepEqual(await names(), ['Read the server logs', 'Fix the mobile menu']);
       await tab('Running').check();
       assert.deepEqual(await names(), ['Read the server logs']);
 
@@ -418,6 +426,63 @@ export function suite(engine) {
       assert.equal((await names()).length, 5);
     });
 
+    test('the recent tab has the last five open tasks and all of the last day, the last one in use first', async (t) => {
+      const { cattr, device } = await setup(t);
+      cattr.tasks.push({ id: 7, name: 'Draw the logo', project: 1, open: true, users: [2] });
+      cattr.tasks.push({ id: 8, name: 'Pay the domain', project: 2, open: true, users: [2] });
+      const ago = (task_id, hours) => {
+        const from = Math.floor(Date.now() / 1000) * 1000 - hours * 60 * MINUTE;
+        cattr.records.push({ id: cattr.records.length + 1, task_id, user_id: 2, from, to: from + MINUTE });
+      };
+      // The record that came last is not the one of the last use: some are added by hand.
+      for (const [task, hours] of [
+        [5, 30],
+        [6, 20],
+        [1, 240],
+        [2, 200],
+        [3, 72],
+        [4, 50],
+        [7, 700],
+        [8, 500],
+        [5, 800],
+      ]) {
+        ago(task, hours);
+      }
+      const { page } = await device(DESKTOP, (opened) =>
+        opened.addInitScript(() => {
+          // What the version before this one remembers.
+          const key = Object.keys(localStorage).find((name) => name.endsWith(':tab'));
+          if (key && !sessionStorage.seen) localStorage.setItem(key, '"today"');
+          sessionStorage.seen = true;
+        }),
+      );
+      await signIn(page, cattr);
+      const names = () => page.locator('#tasks .name').allTextContents();
+      await page.getByRole('radio', { name: 'Running' }).check();
+      await page.evaluate(() => sessionStorage.clear());
+      await page.reload();
+      await ready(page);
+      assert.equal(await page.getByRole('radio', { name: 'Recent' }).isChecked(), true);
+      const week = ['Update the deploy script', 'Fix the mobile menu', 'Write the API tests'];
+      assert.deepEqual(await names(), [
+        'Old closed task',
+        'Read the server logs',
+        ...week,
+        'Review the checkout flow',
+      ]);
+      await page.getByRole('radio', { name: 'All' }).check();
+      await time(page, 'Pay the domain').click();
+      await page.getByRole('radio', { name: 'Recent' }).check();
+      const now = ['Pay the domain', 'Old closed task', 'Read the server logs', ...week];
+      assert.deepEqual(await names(), now);
+      await page.waitForTimeout(1100); // A shorter run leaves no record.
+      await time(page, 'Pay the domain').click();
+      await settled(page);
+      await page.reload();
+      await ready(page);
+      assert.deepEqual(await names(), now, 'a task that stopped was the last one in use');
+    });
+
     test('a task closed in the panel keeps its time of today in sight', async (t) => {
       const { cattr, device } = await setup(t);
       const from = startOfDay(Date.now());
@@ -426,7 +491,7 @@ export function suite(engine) {
       await signIn(page, cattr);
       const names = () => page.locator('#tasks .name').allTextContents();
       assert.equal((await names()).length, 5);
-      await page.getByRole('radio', { name: 'Today' }).check();
+      await page.getByRole('radio', { name: 'Recent' }).check();
       assert.deepEqual(await names(), ['Old closed task']);
       await page.fill('#search', 'closed');
       assert.deepEqual(await names(), ['Old closed task'], 'the search finds it too');
@@ -594,7 +659,8 @@ export function suite(engine) {
       const { cattr, signedIn } = await setup(t);
       const { page, context } = await signedIn();
       const form = page.locator('#new-task');
-      await page.getByRole('radio', { name: 'Today' }).check();
+      await page.getByRole('radio', { name: 'Recent' }).check();
+      await page.locator('#empty').getByText('Nothing used yet.').waitFor();
       await page.fill('#search', 'Answer the customer');
       await page.getByRole('button', { name: 'Create “Answer the customer”' }).waitFor();
       await page.keyboard.press('Enter'); // The same as the click.
@@ -604,8 +670,8 @@ export function suite(engine) {
       await form.getByRole('button', { name: 'Create and start' }).click();
       await page.getByRole('button', { name: 'Stop Answer the customer' }).waitFor();
       assert.deepEqual([await form.isVisible(), await page.inputValue('#search')], [false, '']);
-      const today = page.getByRole('radio', { name: 'Today' });
-      assert.equal(await today.isChecked(), true, 'the task is there too');
+      const recent = page.getByRole('radio', { name: 'Recent' });
+      assert.equal(await recent.isChecked(), true, 'the task is there too');
       await settled(page);
       const { id, ...task } = cattr.tasks.at(-1);
       assert.deepEqual(task, {
@@ -621,7 +687,7 @@ export function suite(engine) {
       assert.equal(cattr.records.at(-1).task_id, id);
 
       // What went wrong is told, and what was written stays.
-      await page.click('#swap');
+      await go(page, 'tasks');
       await page.getByRole('button', { name: 'New task' }).click();
       assert.equal(await form.getByLabel('Project').inputValue(), '2', 'the same project as before');
       await form.getByLabel('Name').fill('Send the report');
@@ -636,35 +702,36 @@ export function suite(engine) {
       await form.getByRole('button', { name: 'Only create' }).click();
       await page.getByRole('button', { name: 'Close Send the report' }).waitFor();
       assert.equal(await form.isVisible(), false, 'who only creates goes on looking after the tasks');
-      await page.click('#swap');
-      assert.equal(await today.isChecked(), true);
+      await go(page, 'timer');
+      assert.equal(await recent.isChecked(), true);
       await page.getByRole('radio', { name: 'All' }).check();
       await page.getByRole('button', { name: 'Start Send the report' }).waitFor();
     });
 
-    test('the switch leads to the tasks and back, and each view has its tabs', async (t) => {
+    test('the switch leads to each view, which has its tabs', async (t) => {
       const { signedIn } = await setup(t);
       const { page } = await signedIn();
-      const swap = page.locator('#swap');
       const shown = (selector) => page.locator(selector).isVisible();
-      assert.equal(await swap.getAttribute('aria-label'), 'Close, reopen and create tasks');
-      assert.deepEqual(
-        [await shown('#tabs'), await shown('#task-tabs'), await shown('.filter')],
-        [true, false, false],
-      );
+      const tabs = async () =>
+        Promise.all(['#tabs', '#task-tabs', '#report-tabs', '#search', '.filter', 'footer'].map(shown));
+      const here = () => page.locator('#views [aria-current=true]').getAttribute('aria-label');
+      assert.equal(await here(), 'Start and stop the tasks');
+      assert.deepEqual(await tabs(), [true, false, false, true, true, true]);
       await time(page, 'Read the server logs').click();
-      await swap.click();
-      assert.equal(await swap.getAttribute('aria-label'), 'Back to the timer');
-      assert.deepEqual(
-        [await shown('#tabs'), await shown('#task-tabs'), await shown('.filter')],
-        [false, true, true],
-      );
+      await page.getByRole('button', { name: 'See the hours in a report' }).click();
+      assert.equal(await here(), 'See the hours in a report');
+      assert.deepEqual(await tabs(), [false, false, true, false, true, false]);
+      await page.keyboard.press('Escape');
+      assert.deepEqual(await tabs(), [true, false, false, true, true, true]);
+      await page.getByRole('button', { name: 'Close, reopen and create tasks' }).click();
+      assert.equal(await here(), 'Close, reopen and create tasks');
+      assert.deepEqual(await tabs(), [false, true, false, true, true, true]);
       assert.deepEqual(await page.locator('#managed li').allInnerTexts().then(lines), [
         'New task',
-        'Fix the mobile menu | Website | Close',
         'Read the server logs | Internal tools | running | Close',
-        'Review the checkout flow | Website | Close',
         'Update the deploy script | Internal tools | Close',
+        'Fix the mobile menu | Website | Close',
+        'Review the checkout flow | Website | Close',
         'Write the API tests | Website | Close',
       ]);
       assert.equal(
@@ -684,10 +751,249 @@ export function suite(engine) {
       assert.deepEqual([await page.inputValue('#search'), await shown('#task-tabs')], ['', true]);
       await page.keyboard.press('Escape');
       assert.deepEqual([await shown('#tabs'), await shown('#task-tabs')], [true, false]);
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'swap');
+      assert.equal(await page.evaluate(() => document.activeElement.value), 'timer');
+
+      // In a tiny window there is only the button of the next view, and the keyboard stays in the switch.
+      await page.setViewportSize({ width: 280, height: 320 });
+      for (const view of ['tasks', 'report', 'timer', 'tasks']) {
+        const button = page.locator('#views button:visible');
+        assert.equal(await button.getAttribute('value'), view);
+        await button.click();
+        await page.locator(`#timer[data-view=${view}]`).waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement.parentElement.id), 'views');
+      }
+      await page.setViewportSize(DESKTOP.viewport);
       await page.reload();
       await ready(page);
       assert.equal(await shown('#tabs'), true, 'it always opens in the timer');
+    });
+
+    test('the report adds up the hours of a period by project and by task', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const at = (month, day, hour, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime();
+      const record = (task_id, from, to) =>
+        cattr.records.push({ id: cattr.records.length + 1, task_id, user_id: 2, from, to });
+      record(1, at(4, 30, 9), at(4, 30, 11));
+      record(6, at(4, 30, 10), at(4, 30, 10, 30));
+      record(3, at(5, 4, 9), at(5, 4, 10, 30));
+      record(2, at(5, 4, 11), at(5, 4, 11, 20));
+      record(5, at(5, 20, 8), at(5, 20, 8, 50));
+      cattr.tasks[0].description = 'The whole flow\n- 2026-04-30: The cards\n- 2026-05-20: The receipt';
+      cattr.tasks[2].description =
+        '<p>For the <strong>phones</strong></p><ul><li>2026-05-04: The icon</li><li>Still the same</li></ul>';
+      const { page } = await signedIn(DESKTOP, (page) => page.clock.install({ time: at(5, 20, 12) }));
+      const report = page.locator('#report');
+      const state = page.locator('#report-state');
+      const period = async (name, title) => {
+        await page.locator('#report-tabs').getByRole('radio', { name }).check();
+        await report.locator('h2').filter({ hasText: title }).waitFor();
+      };
+      const table = async () =>
+        (await report.locator('tr').allInnerTexts()).map((row) => row.split(/[\n\t]+/).join(' | '));
+      const words = (selector) => report.locator(selector).allInnerTexts().then(lines);
+      const pieces = () =>
+        report.locator('.donut g > *').evaluateAll((all) => all.map(({ dataset }) => dataset.tag));
+
+      await go(page, 'report');
+      await period('This month', 'May 2026');
+      assert.deepEqual(await table(), [
+        'Website | 1 h 50 min | 69%',
+        'Internal tools | 50 min | 31%',
+        'Total | 2 h 40 min | 100%',
+      ]);
+      assert.deepEqual(await words('.donut p'), ['2 h | 40 min']);
+      assert.match((await words('.heading p'))[1], /^Ana Souza · until May 20, 2026(,| at) 12:00\sPM$/);
+      assert.deepEqual(await words('h3'), ['Website | 1 h 50 min', 'Internal tools | 50 min']);
+      assert.deepEqual(await words('.entry'), [
+        'Fix the mobile menu | 1 h 30 min | For the phones | 05/04 The icon | Still the same',
+        'Write the API tests | 20 min',
+        'Read the server logs | 50 min',
+      ]);
+      assert.equal(await report.getByText('at the same time').count(), 0);
+      assert.deepEqual(await pieces(), ['1', '2'], 'the colors of the projects are the ones of the list');
+
+      // The closed task is there too, and it ran together with the other one.
+      await period('Last month', 'April 2026');
+      assert.deepEqual(await table(), [
+        'Website | 2 h | 80%',
+        'Internal tools | 30 min | 20%',
+        'Total | 2 h 30 min | 100%',
+      ]);
+      assert.deepEqual(await words('.heading p'), ['Report of hours', 'Ana Souza']);
+      assert.deepEqual(await words('.entry'), [
+        'Review the checkout flow | 2 h | The whole flow | 04/30 The cards',
+        'Old closed task | 30 min',
+      ]);
+      await report.getByText('Some tasks ran at the same time.').waitFor();
+
+      // With one project, the chart has its tasks.
+      await page.selectOption('#task-filter', 'Website');
+      assert.deepEqual(await table(), ['Review the checkout flow | 2 h | 100%', 'Total | 2 h | 100%']);
+      assert.deepEqual(await words('.heading p'), ['Report of hours', 'Ana Souza · Website']);
+      assert.equal(await report.getByText('at the same time').count(), 0);
+      await period('This month', 'May 2026');
+      assert.deepEqual(await table(), [
+        'Fix the mobile menu | 1 h 30 min | 82%',
+        'Write the API tests | 20 min | 18%',
+        'Total | 1 h 50 min | 100%',
+      ]);
+      assert.equal(new Set(await pieces()).size, 2);
+      await page.locator('#report-tabs').getByRole('radio', { name: 'Today' }).check();
+      await state.getByText('No time in this period with this filter.').waitFor();
+      assert.equal(await report.isVisible(), false);
+      await state.getByRole('button', { name: 'All the projects' }).click();
+      await report.locator('h2').filter({ hasText: 'Wednesday, May 20, 2026' }).waitFor();
+      assert.deepEqual(await table(), ['Read the server logs | 50 min | 100%', 'Total | 50 min | 100%']);
+      assert.equal(await page.evaluate(() => document.activeElement.value), 'today', 'the button left');
+
+      // The days of the person begin as the ones on the screen.
+      await period('Custom', 'Wednesday, May 20, 2026');
+      const [from, to] = ['From', 'To'].map((name) => page.getByLabel(name, { exact: true }));
+      assert.deepEqual([await from.inputValue(), await to.inputValue()], ['2026-05-20', '2026-05-20']);
+      await from.fill('2026-04-30');
+      await report
+        .locator('h2')
+        .filter({ hasText: /^April 30\s–\sMay 20, 2026$/ })
+        .waitFor();
+      assert.equal((await table()).at(-1), 'Total | 5 h 10 min | 100%');
+      await to.fill('2026-04-01');
+      await state.getByText('The end comes before the start.').waitFor();
+      assert.equal(await report.isVisible(), false);
+      await to.fill('');
+      await state.getByText('Which day?').waitFor();
+      await to.fill('2026-04-30');
+      await report.locator('h2').filter({ hasText: 'Thursday, April 30, 2026' }).waitFor();
+      await period('Last month', 'April 2026');
+      await period('Custom', 'Thursday, April 30, 2026');
+      await page.reload();
+      await ready(page);
+      await go(page, 'report');
+      await report.locator('h2').filter({ hasText: 'Thursday, April 30, 2026' }).waitFor();
+      assert.equal((await table()).at(-1), 'Total | 2 h 30 min | 100%');
+    });
+
+    test('the report goes until now, and stays when Cattr does not answer', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      const report = page.locator('#report');
+      const state = page.locator('#report-state');
+      const total = report.locator('.donut strong');
+      const period = (name) => page.locator('#report-tabs').getByRole('radio', { name }).check();
+      await go(page, 'report');
+      await period('Today');
+      await state.getByText('No time in this period.').waitFor();
+      await go(page, 'timer');
+      await time(page, 'Read the server logs').click();
+      await settled(page);
+      await page.clock.fastForward(3 * MINUTE);
+      await go(page, 'report');
+      await total.filter({ hasText: '3 min' }).waitFor();
+
+      cattr.trouble = () => 'drop';
+      await page.click('#refresh-all');
+      await state.getByText('No answer from Cattr.').waitFor();
+      assert.equal(await total.innerText(), '3 min');
+      await period('Last month');
+      await report.waitFor({ state: 'hidden' });
+      await state.getByText('No answer from Cattr.').waitFor();
+      await period('Today');
+      await report.waitFor();
+      cattr.trouble = () => undefined;
+      await page.clock.fastForward(2 * MINUTE);
+      await page.click('#refresh-all');
+      await total.filter({ hasText: '5 min' }).waitFor();
+      assert.equal(await state.innerText(), '');
+
+      // Until the other hours come, it is clear that these ones are not them.
+      let answer;
+      cattr.hold = (path, body) =>
+        path === 'time-intervals/list' && body.where.end_at
+          ? new Promise((resolve) => (answer = resolve))
+          : undefined;
+      await period('This month');
+      await page.locator('#report[aria-busy=true]').waitFor();
+      assert.equal(await page.locator('#print-report').isEnabled(), false);
+      await until(() => Boolean(answer), true);
+      cattr.hold = () => undefined;
+      answer();
+      await page.locator('#report[aria-busy=false]').waitFor();
+      assert.equal(await page.locator('#print-report').isEnabled(), true);
+    });
+
+    test('the page of the report scrolls whole, and only the report goes to the paper', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const nine = startOfDay(Date.now()) + 9 * 60 * MINUTE;
+      for (let id = 1; id <= 12; id += 1) {
+        cattr.projects[10 + id] = `Project ${id}`;
+        cattr.tasks.push({ id: 10 + id, name: `Work ${id}`, project: 10 + id, open: true, users: [2] });
+        cattr.records.push({ id, task_id: 10 + id, user_id: 2, from: nine, to: nine + (40 - id) * MINUTE });
+      }
+      const { page } = await signedIn({ ...DESKTOP, colorScheme: 'dark' }, async (page) => {
+        await fromNoon(page);
+        await page.addInitScript(() => (window.print = () => (window.printed = document.title)));
+      });
+      await time(page, 'Read the server logs').click();
+      await go(page, 'report');
+      const report = page.locator('#report');
+      await report.getByText('Other 5 projects', { exact: true }).waitFor();
+      assert.equal(await report.locator('.donut g > *').count(), 8);
+      assert.equal(await report.locator('h3').count(), 12, 'and the list has all of them');
+      await page.getByText('Remark').click();
+      const remark = page.getByLabel('What the reader has to know');
+      await remark.fill('With a team.\nAll of it counted.');
+      assert.equal(await report.locator('.remark').innerText(), 'With a team.\nAll of it counted.');
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme });
+        await page.locator(`html[data-theme=${colorScheme}]`).waitFor();
+        assert.deepEqual(await page.evaluate(faintTexts), [], colorScheme);
+      }
+      const scrolled = () =>
+        page.evaluate(() => {
+          const { top } = document.querySelector('#view > header').getBoundingClientRect();
+          return [
+            document.scrollingElement.scrollTop > 0,
+            top < 0,
+            document.querySelector('#view').scrollTop,
+          ];
+        });
+      await page.mouse.move(200, 300);
+      await page.mouse.wheel(0, 600);
+      await page.waitForFunction(() => scrollY > 0);
+      assert.deepEqual(await scrolled(), [true, true, 0], 'nothing stays over the report');
+
+      // In the paper, Firefox has no dark theme to tell.
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.locator('html[data-theme=dark]').waitFor();
+      await page.emulateMedia({ media: 'print' });
+      const seen = (selector) => page.locator(selector).isVisible();
+      assert.deepEqual(
+        [await seen('#view > header'), await seen('footer'), await seen('#report')],
+        [false, false, true],
+      );
+      assert.equal(await report.evaluate((element) => getComputedStyle(element).color), 'rgb(26, 34, 48)');
+      const around = await report.evaluate((element) =>
+        ['#view', '#timer', 'main']
+          .map((parent) => getComputedStyle(element.closest(parent)))
+          .map(({ display, overflow }) => `${display} ${overflow}`),
+      );
+      assert.deepEqual(around, Array(3).fill('block visible'), 'no page loses the end of the report');
+      assert.deepEqual(await page.evaluate(faintTexts), []);
+      await page.emulateMedia({ media: 'screen' });
+      const name = await page.evaluate(() => (dispatchEvent(new Event('beforeprint')), document.title));
+      assert.match(name, /^Report of hours - \w+ \d{4}$/);
+      await page.click('#print-report');
+      assert.ok(await page.evaluate(() => window.printed));
+
+      await page.keyboard.press('Escape');
+      await page.locator('#stop-all').waitFor();
+      assert.equal(await page.evaluate(() => scrollY), 0);
+      await page.reload();
+      await ready(page);
+      await go(page, 'report');
+      assert.equal(await report.locator('.remark').innerText(), 'With a team.\nAll of it counted.');
+      await page.getByText('Remark').click();
+      await remark.fill('');
+      assert.equal(await report.locator('.remark').count(), 0);
     });
 
     test('a task closes and opens again, and each step can be taken back', async (t) => {
@@ -697,7 +1003,7 @@ export function suite(engine) {
       await time(page, 'Read the server logs').click();
       await settled(page);
       await page.clock.install();
-      await page.click('#swap');
+      await go(page, 'tasks');
       await page.getByRole('button', { name: 'Stop and close Read the server logs' }).click();
       const notice = page.locator('#notices section');
       await notice.filter({ hasText: '“Read the server logs” (Internal tools) is closed.' }).waitFor();
@@ -722,7 +1028,7 @@ export function suite(engine) {
       assert.equal(await page.locator('#tabs').isVisible(), true, 'and the timer shows it running');
 
       // A message of these goes away by itself.
-      await page.click('#swap');
+      await go(page, 'tasks');
       await page.getByRole('radio', { name: 'Open' }).check();
       await page.getByRole('button', { name: 'Close Fix the mobile menu' }).click();
       await notice.filter({ hasText: 'is closed' }).waitFor();
@@ -742,7 +1048,7 @@ export function suite(engine) {
       const { page } = await signedIn();
       Object.assign(cattr.tasks[0], { priority: 3, due: '2031-05-20', description: 'As it was' });
       const form = page.locator('#new-task');
-      await page.click('#swap');
+      await go(page, 'tasks');
       await page.getByRole('button', { name: 'Edit Review the checkout flow' }).click();
       await form.getByRole('heading', { name: 'Edit the task' }).waitFor();
       await page.waitForFunction(() => document.querySelector('#task-description').value === 'As it was');
@@ -770,6 +1076,347 @@ export function suite(engine) {
         'Create and start',
         'Only create',
       ]);
+    });
+
+    test('the form shows the description as text and keeps the format of the panel', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      const written =
+        '<p>Try <strong>all</strong> the cards</p><ul><li>2026-12-30: The expired one</li></ul>';
+      cattr.tasks[0].description = written;
+      const form = page.locator('#new-task');
+      const description = form.getByLabel('Description');
+      const warning = form.getByText('it loses the bold');
+      const edit = async (name) => {
+        await page.getByRole('button', { name: `Edit ${name}` }).click();
+        await page.waitForFunction(() => !document.querySelector('#task-description').disabled);
+      };
+      await go(page, 'tasks');
+      await edit('Fix the mobile menu');
+      // The browser tells that a window closed a moment later, when it may be there again.
+      await page.evaluate(() => {
+        document.querySelector('#new-task .close').click();
+        document.querySelector('[title="Edit Review the checkout flow"]').click();
+      });
+      await page.waitForFunction(() => !document.querySelector('#task-description').disabled);
+      assert.equal(await description.inputValue(), 'Try all the cards\n- 2026-12-30: The expired one');
+      assert.equal(await warning.isVisible(), true);
+      await form.getByLabel('Name').fill('Review the checkout');
+      await form.getByRole('button', { name: 'Save' }).click();
+      await page.getByRole('button', { name: 'Close Review the checkout' }).waitFor();
+      assert.equal(cattr.tasks[0].description, written, 'what did not change stays as it was');
+
+      await edit('Review the checkout');
+      await description.fill('Try all the cards\n\n- 2026-12-30: The <expired> one\n- And a new one');
+      await form.getByRole('button', { name: 'Save' }).click();
+      await form.waitFor({ state: 'hidden' });
+      assert.equal(
+        cattr.tasks[0].description,
+        '<p>Try all the cards</p><p><br></p>' +
+          '<ul><li>2026-12-30: The &lt;expired&gt; one</li><li>And a new one</li></ul>',
+      );
+      await edit('Review the checkout');
+      assert.equal(await warning.isVisible(), false, 'nothing is left to lose');
+    });
+
+    test('a note goes to the end of the description with one key, and can be taken back', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      const [menu, api] = [cattr.tasks[2], cattr.tasks[1]];
+      menu.description = 'The button does not open it';
+      api.description = '<p>As the <em>panel</em> writes</p>';
+      const note = page.locator('#note');
+      const words = note.getByLabel('What did you do?');
+      const notice = page.locator('#notices section').filter({ hasText: 'Noted in' });
+      const open = async (name, before) => {
+        await page.getByRole('button', { name: `Add a note to ${name}` }).press('Enter');
+        await page.locator('#noted').getByText(before).waitFor();
+      };
+      const day = dayOf(Date.now());
+
+      await open('Fix the mobile menu', 'The button does not open it');
+      assert.deepEqual(lines([await note.locator('.about').innerText()]), ['Fix the mobile menu | Website']);
+      await page.keyboard.press('Enter');
+      assert.equal(await note.isVisible(), true, 'there is nothing to note');
+      await page.keyboard.type('Reading the styles');
+      await page.keyboard.press('Enter');
+      await notice.filter({ hasText: '“Fix the mobile menu” (Website).' }).waitFor();
+      assert.equal(await note.isVisible(), false);
+      assert.equal(menu.description, `The button does not open it\n- ${day}: Reading the styles`);
+      const focused = () => page.evaluate(() => document.activeElement.title);
+      assert.equal(await focused(), 'Add a note to Fix the mobile menu');
+
+      // The keyboard of a phone does not always say which key it was, and the first answer got lost.
+      await open('Fix the mobile menu', `- ${day}: Reading the styles`);
+      await words.fill('Moving the icon');
+      const enter = () =>
+        words.evaluate((element) => {
+          const init = { inputType: 'insertLineBreak', bubbles: true, cancelable: true };
+          element.dispatchEvent(new InputEvent('beforeinput', init));
+        });
+      cattr.trouble = (path) => (path === 'tasks/edit' ? 'lose' : undefined);
+      await enter();
+      await note.getByText('No answer from Cattr').waitFor();
+      assert.equal(await words.inputValue(), 'Moving the icon');
+      cattr.trouble = () => undefined;
+      await enter();
+      await note.waitFor({ state: 'hidden' });
+      const all = ['The button does not open it', 'Reading the styles', 'Moving the icon'];
+      const withDay = all.map((line, index) => (index ? `- ${day}: ${line}` : line));
+      assert.equal(menu.description, withDay.join('\n'), 'once');
+      await notice.getByRole('button', { name: 'Undo' }).click();
+      await until(() => menu.description, withDay.slice(0, 2).join('\n'));
+      assert.equal(await notice.count(), 0);
+
+      // What was being written waits for its task, and the panel finds its own format.
+      await open('Fix the mobile menu', 'Reading the styles');
+      await words.fill('Half of a phra');
+      await page.evaluate(() => {
+        document.querySelector('#note .close').click();
+        document.querySelector('[title="Add a note to Write the API tests"]').click();
+      });
+      await page.locator('#noted').getByText('As the panel writes').waitFor();
+      assert.equal(await words.inputValue(), '');
+      await words.pressSequentially('The sign-in');
+      await words.press('Shift+Enter');
+      await words.pressSequentially('The sign-out');
+      await note.getByRole('button', { name: 'Save' }).click();
+      await notice.filter({ hasText: '“Write the API tests”' }).waitFor();
+      assert.equal(
+        api.description,
+        `<p>As the <em>panel</em> writes</p><ul><li>${day}: The sign-in</li><li>${day}: The sign-out</li></ul>`,
+      );
+      await open('Fix the mobile menu', 'Reading the styles');
+      assert.equal(await words.inputValue(), 'Half of a phra');
+      await page.keyboard.press('Escape');
+      await open('Read the server logs', 'This task has no description yet.');
+    });
+
+    test('time that nobody counted goes in with a few clicks, and can be taken back', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      const today = startOfDay(Date.now());
+      const yesterday = startOfDay(today, -1);
+      const form = page.locator('#add-time');
+      const [start, end] = ['Start', 'End'].map((name) => form.getByLabel(name, { exact: true }));
+      const seen = page.locator('#time-seen');
+      const press = (name) => form.getByRole('button', { name, exact: true }).click();
+      const open = (name) => page.getByRole('button', { name: `Add time to ${name}` }).click();
+      const notice = page.locator('#notices section').filter({ hasText: 'added to' });
+      const undo = async () => {
+        await notice.getByRole('button', { name: 'Undo' }).click();
+        await until(() => cattr.history(0), []);
+      };
+
+      // A meeting of yesterday, at 13:00, for half an hour.
+      await open('Fix the mobile menu');
+      await seen.getByText('When did it start?').waitFor();
+      assert.equal(await form.locator('.primary').getAttribute('aria-disabled'), 'true');
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      await press('+30 min');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'time-start');
+      await start.fill('13:00');
+      await press('+30 min');
+      assert.match(await seen.innerText(), /^30 min, yesterday, from 1:00\sPM to 1:30\sPM\.$/);
+      await start.fill('14:15');
+      assert.equal(await end.inputValue(), '14:45', 'the end goes with the start');
+      await press('+1 h');
+      await press('−15 min');
+      assert.match(await seen.innerText(), /^1 h 15 min, yesterday, from 2:15\sPM to 3:30\sPM\.$/);
+      await press('Add');
+      await notice.filter({ hasText: '1 h 15 min added to “Fix the mobile menu” (Website).' }).waitFor();
+      const meeting = [3, 855 * 60, 930 * 60];
+      assert.deepEqual([cattr.history(yesterday), cattr.records[0].is_manual], [[meeting], true]);
+      assert.equal(await page.locator('#total').innerText(), '00:00:00');
+      await undo();
+
+      // Without a start, the minutes go back from now, or from the end.
+      await open('Read the server logs');
+      assert.deepEqual([await start.inputValue(), await end.inputValue()], ['', '']);
+      await press('+15 min');
+      await press('+30 min');
+      assert.match(await seen.innerText(), /^45 min, today, from 11:15\sAM to 12:00\sPM\.$/);
+      await page.keyboard.press('Escape');
+      await open('Read the server logs');
+      await end.fill('10:00');
+      await press('+30 min');
+      assert.match(await seen.innerText(), /^30 min, today, from 9:30\sAM to 10:00\sAM\.$/);
+      await press('Until now');
+      assert.match(await seen.innerText(), /^2 h 30 min, today, from 9:30\sAM to 12:00\sPM\.$/);
+      await start.press('Enter');
+      await page.locator('#total').filter({ hasText: '02:30:00' }).waitFor();
+      await undo();
+      await page.locator('#total').filter({ hasText: '00:00:00' }).waitFor();
+
+      // What has not come yet, and what ends in the next day.
+      await open('Read the server logs');
+      await start.fill('11:30');
+      await seen.getByText('When did it end?').waitFor();
+      await press('+1 h');
+      await seen.getByText('This time has not come yet.').waitFor();
+      await form.locator('.primary').click({ force: true });
+      assert.equal(await form.isVisible(), true);
+      await end.fill('11:00');
+      await seen.getByText('The end comes before the start.').waitFor();
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      await start.fill('23:30');
+      await end.fill('00:15');
+      assert.match(await seen.innerText(), /^45 min, yesterday, from 11:30\sPM to 12:15\sAM \(today\)\.$/);
+      await press('Add');
+      await notice.waitFor();
+      assert.deepEqual(cattr.history(today).toSorted(), [
+        [5, -30 * 60, -1],
+        [5, 0, 15 * 60],
+      ]);
+      await undo();
+
+      // Any other day. The shortcuts and the calendar always agree, and the rest of the window stays where it is.
+      await open('Read the server logs');
+      const date = form.locator('[name=date]');
+      const chosen = async () => [
+        await date.inputValue(),
+        ...(await form.locator('[name=day]:checked').evaluateAll((all) => all.map(({ value }) => value))),
+      ];
+      const hours = await form.locator('.pair').boundingBox();
+      assert.deepEqual(await chosen(), [dayOf(today), 'today']);
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      assert.deepEqual(await chosen(), [dayOf(yesterday), 'yesterday']);
+      await date.fill(dayOf(today));
+      assert.deepEqual(await chosen(), [dayOf(today), 'today']);
+      await press('+15 min');
+      await date.fill(dayOf(yesterday));
+      await press('+15 min');
+      assert.match(await seen.innerText(), /^30 min, yesterday, from 11:45\sAM to 12:15\sPM\.$/);
+      for (const unfinished of ['', '0202-03-05']) {
+        await date.fill(unfinished);
+        await seen.getByText('Which day?').waitFor();
+        assert.deepEqual(await chosen(), [unfinished]);
+      }
+      await start.fill('08:00');
+      await start.press('Enter');
+      assert.equal(await page.evaluate(() => document.activeElement.name), 'date');
+      await end.fill('09:00');
+      await date.fill('2026-03-05');
+      assert.deepEqual(await chosen(), ['2026-03-05']);
+      assert.deepEqual(await form.locator('.pair').boundingBox(), hours);
+      assert.match(await seen.innerText(), /^1 h, Thu, Mar 5.*, from 8:00\sAM to 9:00\sAM\.$/);
+      await press('Add');
+      await notice.waitFor();
+      assert.deepEqual(cattr.history(new Date(2026, 2, 5).getTime()), [[5, 8 * 3600, 9 * 3600]]);
+    });
+
+    test('the time added by hand goes around what the task has, and asks about the other ones', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const yesterday = startOfDay(Date.now(), -1);
+      const at = (hours, minutes) => timeAt(yesterday, hours * 60 + minutes);
+      const record = (task_id, from, to) =>
+        cattr.records.push({ id: cattr.records.length + 1, task_id, user_id: 2, from, to });
+      record(3, at(13, 10), at(13, 20));
+      record(6, at(13, 25), at(13, 40));
+      const before = cattr.history(0).length;
+      const added = () =>
+        cattr
+          .history(0)
+          .slice(before)
+          .map(([task, from, to]) => [
+            task,
+            ...[from, to].map((time) => new Date(time * 1000).toLocaleTimeString('en-GB')),
+          ]);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      const form = page.locator('#add-time');
+      const ask = async () => {
+        await page.getByRole('button', { name: 'Add time to Fix the mobile menu' }).click();
+        await form.getByRole('radio', { name: 'Yesterday' }).check();
+        await form.getByLabel('Start', { exact: true }).fill('13:00');
+        await form.getByRole('button', { name: '+30 min' }).click();
+      };
+      const seen = page.locator('#time-seen');
+      const actions = () => form.locator('.actions button:visible').allInnerTexts();
+      const notice = page.locator('#notices section').filter({ hasText: 'added to' });
+
+      await ask();
+      await page.locator('#clash').getByText('Another task has time there:').waitFor();
+      assert.match(
+        await seen.innerText(),
+        /^20 min, yesterday, in parts: 1:00\sPM–1:10\sPM and 1:20\sPM–1:30\sPM\. This task already has the rest\.$/,
+      );
+      assert.deepEqual(await page.locator('#clash li').allInnerTexts(), [
+        '“Old closed task” (Internal tools): 5 min',
+      ]);
+      assert.deepEqual(await actions(), ['Count in both', 'Only the free time (15 min)']);
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme });
+        await page.locator(`html[data-theme=${colorScheme}]`).waitFor();
+        assert.deepEqual(await page.evaluate(faintTexts), [], colorScheme);
+      }
+      await form.getByRole('button', { name: 'Only the free time' }).click();
+      await notice.filter({ hasText: '15 min added to “Fix the mobile menu”' }).waitFor();
+      assert.deepEqual(added(), [
+        [3, '13:00:00', '13:09:59'],
+        [3, '13:20:01', '13:24:59'],
+      ]);
+      await notice.getByRole('button', { name: 'Undo' }).click();
+      await until(added, []);
+
+      await ask();
+      await form.getByRole('button', { name: 'Count in both' }).click();
+      await notice.filter({ hasText: '20 min added to' }).waitFor();
+      assert.deepEqual(added(), [
+        [3, '13:00:00', '13:09:59'],
+        [3, '13:20:01', '13:30:00'],
+      ]);
+      await ask();
+      await seen.getByText('This task already has this time.').waitFor();
+      assert.deepEqual(await actions(), ['Add']);
+      assert.equal(await form.locator('.primary').getAttribute('aria-disabled'), 'true');
+    });
+
+    test('a server that runs one task at a time only takes the free time', async (t) => {
+      const { cattr, signedIn } = await setup(t, { simultaneous: false });
+      const yesterday = startOfDay(Date.now(), -1);
+      const [from, to] = [780, 800].map((minutes) => timeAt(yesterday, minutes));
+      cattr.records.push({ id: 1, task_id: 5, user_id: 2, from, to });
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      await time(page, 'Read the server logs').click();
+      await settled(page);
+      await time(page, 'Write the API tests').click();
+      await page.getByRole('button', { name: 'Got it' }).first().click();
+      const form = page.locator('#add-time');
+      await page.getByRole('button', { name: 'Add time to Fix the mobile menu' }).click();
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      await form.getByLabel('Start', { exact: true }).fill('13:00');
+      await form.getByRole('button', { name: '+15 min' }).click();
+      const seen = page.locator('#time-seen');
+      await seen.getByText('runs one task at a time, and nothing is free there').waitFor();
+      await form.getByRole('button', { name: '+15 min' }).click();
+      assert.match(
+        await seen.innerText(),
+        /^10 min, yesterday, from 1:20\sPM to 1:30\sPM\. This server runs one task at a time/,
+      );
+      assert.deepEqual(await form.locator('.actions button:visible').allInnerTexts(), ['Add']);
+      await form.getByRole('button', { name: 'Add', exact: true }).click();
+      await page.locator('#notices section').filter({ hasText: '10 min added to' }).waitFor();
+    });
+
+    test('who may not write in a task or add time by hand hears why', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      cattr.managers = [];
+      cattr.byHand = [];
+      const { page } = await signedIn();
+      const pencil = page.getByRole('button', { name: /^Add a note to Fix the mobile menu/ });
+      assert.equal(await pencil.getAttribute('aria-disabled'), 'true');
+      await pencil.click({ force: true });
+      await page.locator('#notices .problem').getByText('only who manages the project').waitFor();
+      assert.equal(await page.locator('#note').isVisible(), false);
+
+      const form = page.locator('#add-time');
+      await page.getByRole('button', { name: 'Add time to Fix the mobile menu' }).click();
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      await form.getByLabel('Start', { exact: true }).fill('13:00');
+      await form.getByRole('button', { name: '+30 min' }).click();
+      await form.getByRole('button', { name: 'Add', exact: true }).click();
+      await form.getByText('Your user may not add time by hand.').waitFor();
+      assert.equal(cattr.records.length, 0);
     });
 
     test('a search of the timer offers the closed task before another one with its name', async (t) => {
@@ -811,7 +1458,7 @@ export function suite(engine) {
         });
       }
       const { page } = await signedIn();
-      await page.click('#swap');
+      await go(page, 'tasks');
       const close = page.getByRole('button', { name: 'Close Fix the mobile menu' });
       assert.equal(await close.getAttribute('aria-disabled'), 'true');
       assert.match(await close.getAttribute('title'), /only who manages the project/);
@@ -833,8 +1480,82 @@ export function suite(engine) {
       assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0);
       await page.reload();
       await ready(page);
-      await page.click('#swap');
+      await go(page, 'tasks');
       assert.equal(await page.locator('#task-filter').inputValue(), '1', 'the browser remembers the project');
+    });
+
+    test('one filter serves every view, by group or by project, and what runs stays in sight', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      cattr.projects = { ...cattr.projects, 3: 'App of the store', 4: 'Garden' };
+      cattr.groups = [
+        { id: 1, name: 'Customers' },
+        { id: 2, name: 'Abroad', parent: 1 },
+        { id: 3, name: 'Empty' },
+      ];
+      cattr.groupOf = { 1: 1, 3: 2, 2: 3 };
+      cattr.groups.push({ id: 4, name: 'Nothing in it' });
+      cattr.tasks.push({ id: 7, name: 'Ship the app', project: 3, open: true, users: [2] });
+      const { page } = await signedIn();
+      const filter = page.locator('#task-filter');
+      const names = (list = '#tasks') => page.locator(`${list} .name`).allTextContents();
+      assert.deepEqual(
+        await filter.evaluate((select) =>
+          [...select.children].map((item) => [
+            item.label,
+            ...[...item.children].map((option) => option.label),
+          ]),
+        ),
+        [
+          ['All the projects'],
+          ['Customers', 'Customers (all)', 'Website'],
+          ['Customers › Abroad', 'Abroad (all)', 'App of the store'],
+          ['Empty', 'Empty (all)', 'Internal tools'],
+          ['Without a group', 'Garden'],
+        ],
+      );
+      await time(page, 'Read the server logs').click();
+      await filter.selectOption({ label: 'Customers (all)' });
+      const customers = [
+        'Ship the app',
+        'Fix the mobile menu',
+        'Review the checkout flow',
+        'Write the API tests',
+      ];
+      assert.deepEqual(await names(), ['Ship the app', 'Read the server logs', ...customers.slice(1)]);
+      await go(page, 'tasks');
+      assert.equal(await filter.locator('option:checked').textContent(), 'Customers (all)');
+      assert.deepEqual(await names('#managed'), customers);
+
+      // A new task goes to the project that the person is looking at, and is seen wherever it goes.
+      await filter.selectOption({ label: 'App of the store' });
+      await page.getByRole('button', { name: 'New task' }).click();
+      const form = page.locator('#new-task');
+      assert.equal(await form.getByLabel('Project').inputValue(), '3');
+      await page.click('#new-task .close');
+      await go(page, 'timer');
+      assert.deepEqual(await names(), ['Ship the app', 'Read the server logs']);
+      await page.fill('#search', 'menu');
+      await page.locator('#empty').getByText('No task with “menu”.').waitFor();
+      await page.getByRole('button', { name: 'All the projects' }).click();
+      assert.deepEqual([await names(), await filter.inputValue()], [['Fix the mobile menu'], '']);
+
+      // A project without open tasks, and a group that left the panel.
+      await page.fill('#search', '');
+      await filter.selectOption({ label: 'Garden' });
+      assert.deepEqual(await names(), ['Read the server logs']);
+      await time(page, 'Read the server logs').click();
+      await page.reload();
+      await ready(page).catch(() => {});
+      await page.locator('#empty').getByText('No open task with this filter.').waitFor();
+      await page.getByRole('button', { name: 'All the projects' }).click();
+      await filter.selectOption({ label: 'Abroad (all)' });
+      cattr.groups = cattr.groups.filter(({ id }) => id !== 2);
+      cattr.groupOf = { 1: 1, 2: 3 };
+      await page.click('#refresh-all');
+      await page.locator('#empty').getByText('No open task with this filter.').waitFor();
+      assert.equal(await filter.locator('option:checked').textContent(), 'Abroad (all)');
+      await filter.selectOption({ label: 'All the projects' });
+      assert.equal((await names()).length, 6);
     });
 
     test('"Stop all" can be undone', async (t) => {
@@ -874,7 +1595,7 @@ export function suite(engine) {
       assert.deepEqual([await page.inputValue('#search'), await focused()], ['', 'search']);
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowDown');
-      assert.equal(await focused(), 'Start Read the server logs');
+      assert.equal(await focused(), 'Start Update the deploy script');
 
       // A key held down is one click, and not one after the other.
       await page.fill('#search', 'mobile');
@@ -901,6 +1622,11 @@ export function suite(engine) {
       await page.keyboard.press('Space');
       assert.equal((await page.locator('#tasks .name').allTextContents())[0], 'Write the API tests');
       assert.equal(await focused(), 'Keep Write the API tests at the top', 'the focus goes with the task');
+      for (const label of ['Add a note to', 'Add time to']) {
+        await page.getByRole('button', { name: `${label} Write the API tests` }).focus();
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await focused(), `${label} Read the server logs`);
+      }
     });
 
     test('a button that leaves or that has nothing else to do does not take the keyboard away', async (t) => {
@@ -945,43 +1671,62 @@ export function suite(engine) {
       await page.locator('html[data-theme=light]').waitFor();
     });
 
-    test('everything fits in a window of any size', async (t) => {
-      const { cattr, signedIn } = await setup(t);
-      cattr.projects[1] = 'A customer with a long name > An even longer project';
-      cattr.tasks[2].name = 'AMenuWithoutASingleSpaceInItsNameThatNobodyWouldReadButSomebodyWillWrite';
-      const { page } = await signedIn();
-      await time(page, 'Read the server logs').click();
-      for (const [width, height] of [
-        [250, 260],
-        [320, 480],
-        [460, 620],
-        [800, 300],
-        [1280, 800],
-      ]) {
+    for (const [width, height] of [
+      [250, 260],
+      [320, 480],
+      [460, 620],
+      [800, 300],
+      [1280, 800],
+    ]) {
+      const size = `${width} × ${height}`;
+      test(`everything fits in a window of ${size}`, async (t) => {
+        const { cattr, signedIn } = await setup(t);
+        cattr.projects[1] = 'A customer with a long name > An even longer project';
+        cattr.tasks[2].name = 'AMenuWithoutASingleSpaceInItsNameThatNobodyWouldReadButSomebodyWillWrite';
+        const nine = startOfDay(Date.now()) + 9 * 60 * MINUTE;
+        for (const id of [1, 3, 5]) {
+          cattr.records.push({ id, task_id: id, user_id: 2, from: nine, to: nine + id * 20 * MINUTE });
+        }
+        const { page } = await signedIn(DESKTOP, fromNoon);
+        await time(page, 'Read the server logs').click();
+        const fits = () =>
+          page.evaluate(() =>
+            ['html', '#timer', '#view']
+              .map((place) => document.querySelector(place))
+              .every(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth),
+          );
+        /** The filter beside the tabs or under them, in the window. */
+        const isApart = (place) =>
+          page.evaluate((place) => {
+            const [tabs, filter] = [place, '#task-filter'].map((one) =>
+              document.querySelector(one).getBoundingClientRect(),
+            );
+            const inside = filter.left >= 0 && filter.right <= innerWidth;
+            return inside && (tabs.right <= filter.left || tabs.bottom <= filter.top + 1);
+          }, place);
         await page.setViewportSize({ width, height });
-        const size = `${width} × ${height}`;
-        assert.equal(
-          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-          true,
-          size,
-        );
-        for (const place of ['#stop-all', '#tasks li:last-child .time', '#tasks li:first-child .time']) {
-          await page.locator(place).click({ trial: true });
+        assert.equal(await fits(), true, size);
+        for (const choice of ['1', '']) {
+          await page.selectOption('#task-filter', choice);
+          assert.equal(await isApart('#tabs'), true, `the filter is not over the tabs at ${size}`);
+        }
+        for (const place of [
+          '#stop-all',
+          '#tasks li:last-child button:visible',
+          '#tasks li:first-child button:visible',
+        ]) {
+          for (const button of await page.locator(place).all()) await button.click({ trial: true });
         }
         for (const [button, dialog] of [
+          ['#tasks .note >> nth=0', '#note'],
+          ['#tasks .add >> nth=0', '#add-time'],
           ['#managed .offer button', '#new-task'],
           ['#managed .edit >> nth=0', '#new-task'],
           ['#open-settings', '#preferences'],
         ]) {
           if (dialog === '#new-task') {
-            await page.click('#swap');
-            const apart = await page.evaluate(() => {
-              const [tabs, filter] = ['#task-tabs', '.filter'].map((place) =>
-                document.querySelector(place).getBoundingClientRect(),
-              );
-              return tabs.right <= filter.left;
-            });
-            assert.equal(apart, true, `the filter is not over the tabs at ${size}`);
+            await go(page, 'tasks');
+            assert.equal(await isApart('#task-tabs'), true, `nor over the ones of the tasks at ${size}`);
             const faint = await page.evaluate(() => {
               const { color } = getComputedStyle(document.querySelector('#task-filter option'));
               return color === 'rgba(0, 0, 0, 0)' || color === 'transparent';
@@ -992,16 +1737,71 @@ export function suite(engine) {
             }
           }
           if (button.includes('.edit') && width < 300) {
-            await page.click('#swap');
+            await go(page, 'timer');
             continue;
           }
           await page.click(button);
-          for (const control of await page.locator(`${dialog} :is(button, select, a):visible`).all()) {
+          // What adds the time only answers when there is some.
+          if (dialog === '#add-time') await page.getByRole('button', { name: '+15 min' }).click();
+          for (const control of await page
+            .locator(`${dialog} :is(button, select, a, textarea, input):visible`)
+            .all()) {
             await control.click({ trial: true });
           }
+          const wide = await page
+            .locator(`${dialog} .body`)
+            .evaluate((body) => body.scrollWidth - body.clientWidth);
+          assert.equal(wide, 0, `nothing is out of ${dialog} at ${size}`);
           await page.click(`${dialog} .close`);
-          if (dialog === '#new-task') await page.click('#swap');
+          if (dialog === '#new-task') await go(page, 'timer');
         }
+        await go(page, 'report');
+        await page.locator('#report-tabs').getByRole('radio', { name: 'Custom' }).check();
+        await page.locator('#report[aria-busy=false]').waitFor();
+        for (const choice of ['1', '']) {
+          await page.selectOption('#task-filter', choice);
+          assert.equal(await fits(), true, `the report at ${size}`);
+          assert.equal(await isApart('#report-tabs'), true, `nor over the ones of the report at ${size}`);
+        }
+        for (const control of await page
+          .locator('#view > header :is(button, select, input, summary):visible')
+          .all()) {
+          await control.click({ trial: true });
+        }
+      });
+    }
+
+    test('the three views are in the same place, whatever the scrollbars take', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      for (let id = 7; id < 30; id += 1) {
+        cattr.tasks.push({ id, name: `Task ${id}`, project: 1, open: true, users: [2] });
+      }
+      const from = startOfDay(Date.now()) + 9 * 60 * MINUTE;
+      cattr.records.push({ id: 1, task_id: 5, user_id: 2, from, to: from + 60 * MINUTE });
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      for (const [width, height] of [
+        [460, 620],
+        [800, 500],
+        [1280, 800],
+      ]) {
+        await page.setViewportSize({ width, height });
+        const seen = {};
+        for (const view of ['timer', 'tasks', 'report']) {
+          await go(page, view);
+          if (view === 'report') await page.locator('#report[aria-busy=false]').waitFor();
+          // In a small window, the scrollbar of the page is where the one of the lists was: inside the card.
+          seen[view] = await page.evaluate(
+            (places) =>
+              places.map((place) => {
+                const { left, right } = document.querySelector(place).getBoundingClientRect();
+                return [place, left, right];
+              }),
+            ['#views', '#open-settings', '#refresh-all', ...(width > 700 ? ['#timer'] : [])],
+          );
+        }
+        assert.deepEqual(seen.tasks, seen.timer, `the tasks at ${width} × ${height}`);
+        assert.deepEqual(seen.report, seen.timer, `the report at ${width} × ${height}`);
+        await go(page, 'timer');
       }
     });
 
@@ -1454,6 +2254,13 @@ async function enter(page, cattr, password = 'secret') {
   await page.click('#sign-in .primary');
 }
 
+/** Goes to another view. In a tiny window, the switch only has the next one. */
+async function go(page, view) {
+  const button = page.locator(`#views [value=${view}]`);
+  while (!(await button.isVisible())) await page.click('#views button:visible');
+  await button.click();
+}
+
 async function signIn(page, cattr) {
   await enter(page, cattr);
   await ready(page);
@@ -1483,6 +2290,12 @@ async function moveMouse(page) {
 /** Accepts the marks and refuses what a stop records. */
 const refuseRecords = (path, body) =>
   path === 'time-intervals/create' && !body.mouse_fill ? [403, 'authorization.forbidden'] : undefined;
+
+/** Waits until something in Cattr is as expected. */
+async function until(read, expected) {
+  for (let count = 0; count < 60 && !isDeepStrictEqual(read(), expected); count += 1) await setTimeout(50);
+  assert.deepEqual(read(), expected);
+}
 
 /** Waits until every click has reached Cattr. */
 const settled = (page) =>

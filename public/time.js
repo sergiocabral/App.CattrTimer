@@ -11,6 +11,31 @@ export function startOfDay(time, daysLater = 0) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + daysLater).getTime();
 }
 
+/** The midnight that starts the month of `time`, or the one some months later. */
+export function startOfMonth(time, monthsLater = 0) {
+  const date = new Date(time);
+  return new Date(date.getFullYear(), date.getMonth() + monthsLater, 1).getTime();
+}
+
+/** The moment when a day has so many minutes in its clocks. */
+export function timeAt(day, minutes) {
+  const date = new Date(day);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, minutes).getTime();
+}
+
+/** The day of `time` as 2027-01-31, in the time zone of the device. */
+export function dayOf(time) {
+  const date = new Date(time);
+  const parts = [date.getFullYear(), date.getMonth() + 1, date.getDate()];
+  return parts.map((part) => String(part).padStart(2, '0')).join('-');
+}
+
+/** The midnight that starts a day such as 2027-01-31, or nothing if it is not one. */
+export function startOf(day) {
+  const [year, month, date] = day.split('-').map(Number);
+  return date ? new Date(year, month - 1, date).getTime() : undefined;
+}
+
 /** Splits a stretch at midnight: Cattr only adds to a day the records that fit entirely in it. The last day comes first. */
 export function splitByDay(from, to) {
   const pieces = [];
@@ -34,6 +59,18 @@ export function subtract({ from, to }, taken) {
   }
   free.push({ from: start, to });
   return free.filter((piece) => piece.from < piece.to).reverse();
+}
+
+/** What is free in a stretch, from the first piece to the last, without the ones that are not worth a minute. */
+export const freeIn = (stretch, taken) =>
+  subtract(stretch, taken)
+    .filter(({ from, to }) => to - from >= MINUTE / 2)
+    .reverse();
+
+/** Minutes as 1 h 32 min. */
+export function span(minutes) {
+  const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
+  return [hours && `${hours} h`, (rest || !hours) && `${rest} min`].filter(Boolean).join(' ');
 }
 
 /** Seconds as 01:32:28. */

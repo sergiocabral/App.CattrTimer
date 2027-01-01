@@ -1,27 +1,29 @@
-import { $, language, text } from './dom.js';
-
-const compare = new Intl.Collator(language, { numeric: true, sensitivity: 'base' }).compare;
+import { inFormatOf, isRich, readable } from './description.js';
+import { $, refusal, text } from './dom.js';
+import { projectOptions } from './filter.js';
 
 /**
- * The form of a task: a new one, in a project that already exists in Cattr, or one to change. `done` receives the id
- * of the new one, whether to start it and whether it is a closed one that opened again. `changed` receives the task
- * as it became.
+ * The form of a task: a new one, in a project that already exists in Cattr and that the `filter` shows, or one to
+ * change. `done` receives the id of the new one, whether to start it and whether it is a closed one that opened
+ * again. `changed` receives the task as it became.
  */
-export function newTaskForm({ tracker, store, done, changed }) {
+export function newTaskForm({ tracker, store, filter, done, changed }) {
   const dialog = $('#new-task');
   const form = $('form', dialog);
   const { task: name, project, description } = form.elements;
   const say = (message) => ($('.error', form).textContent = message);
+  const warning = $('#task-format');
   /** The task that the form changes, as Cattr has it, and what was being written for a new one. */
   let editing;
   let draft;
 
   function explain(error) {
-    if (error.code === 'task-gone') return text.taskGone;
     if (error.kind !== 'refused') return editing ? text.notSaved : text.notCreated;
-    if (error.code !== 'authorization.forbidden') return error.reason;
-    return editing ? text.mayNotChange : text.mayNotCreate;
+    return !editing && error.code === 'authorization.forbidden' ? text.mayNotCreate : refusal(error);
   }
+
+  /** The description may have a note for each day, and all of it has to be at hand. */
+  const fit = () => (description.rows = Math.min(Math.max(2, description.value.split('\n').length), 12));
 
   function dress() {
     $('h2', dialog).textContent = editing ? text.editTask : text.newTask;
@@ -30,26 +32,44 @@ export function newTaskForm({ tracker, store, done, changed }) {
     }
     description.disabled = false;
     description.placeholder = '';
+    warning.hidden = true;
+    fit();
   }
 
-  function showProjects(projects, empty, own = project.value || String(store.get('project') ?? '')) {
-    const chosen = String(own);
-    const options = projects
-      .toSorted((a, b) => compare(a.name, b.name))
-      .map(({ id, name }) => new Option(name, id));
-    if (options.length !== 1) options.unshift(new Option(options.length ? text.chooseProject : empty, ''));
+  function showProjects(projects, empty, own = project.value || usual()) {
+    const options = projectOptions(projects, tracker.groups);
+    if (projects.length !== 1) options.unshift(new Option(projects.length ? text.chooseProject : empty, ''));
     project.replaceChildren(...options);
-    project.value = options.some(({ value }) => value === chosen) ? chosen : options[0].value;
+    project.value = projects.some(({ id }) => id === Number(own)) ? own : project.options[0].value;
+  }
+
+  /** The project that was chosen before, if it is among the ones that the person is looking at. */
+  function usual() {
+    const { projectIds } = filter;
+    const before = [Number(project.value), store.get('project')].filter(Boolean);
+    if (!projectIds) return before[0] ?? '';
+    return before.find((id) => projectIds.includes(id)) ?? (projectIds.length === 1 ? projectIds[0] : '');
+  }
+
+  /** What was being written for a new task comes back when the change of another one ends. */
+  function finish() {
+    if (!editing) return;
+    editing = undefined;
+    form.reset();
+    dress();
+    [name.value, , description.value] = draft;
   }
 
   /** Changes the name, the project and the description of a task. The rest of it stays as it is in Cattr. */
   async function edit(task) {
-    draft ??= [name.value, project.value, description.value];
+    finish();
+    draft = [name.value, project.value, description.value];
     editing = { ...task };
     say('');
     dress();
     const own = { id: task.projectId, name: task.project };
-    const projects = () => [own, ...tracker.projects.filter(({ id }) => id !== own.id)];
+    const projects = () =>
+      tracker.projects.some(({ id }) => id === own.id) ? tracker.projects : [own, ...tracker.projects];
     name.value = task.name;
     showProjects(projects(), '', own.id);
     description.value = '';
@@ -64,10 +84,13 @@ export function newTaskForm({ tracker, store, done, changed }) {
     try {
       const now = await tracker.describe(task.id);
       if (editing?.id !== task.id) return;
-      editing.description = now.description;
-      description.value = now.description;
+      editing.stored = now.description;
+      editing.description = readable(now.description);
+      description.value = editing.description;
       description.disabled = false;
       description.placeholder = '';
+      warning.hidden = !isRich(now.description);
+      fit();
     } catch (error) {
       if (editing?.id === task.id) say(error.kind === 'refused' ? explain(error) : text.notRead);
     }
@@ -83,18 +106,20 @@ export function newTaskForm({ tracker, store, done, changed }) {
         say(text.emptyDescription);
         return description.focus();
       }
-      change.description = task.description;
+      change.description = inFormatOf(editing.stored, task.description);
     }
-    const now = Object.keys(change).length ? await tracker.edit(editing, change) : editing;
-    dialog.close();
+    const mine = editing;
+    const now = Object.keys(change).length ? await tracker.edit(mine, change) : mine;
+    if (editing === mine) dialog.close(); // And not another one, which the person opened meanwhile.
     changed(now);
   }
 
   async function open(words = '') {
+    finish();
     say('');
     dress();
     if (words) name.value = words;
-    showProjects(tracker.projects, text.loadingProjects);
+    showProjects(tracker.projects, text.loadingProjects, usual());
     dialog.showModal();
     (name.value && !project.value ? project : name).focus();
     try {
@@ -134,15 +159,8 @@ export function newTaskForm({ tracker, store, done, changed }) {
   };
 
   $('.close', dialog).onclick = () => dialog.close();
-  // What was being written for a new task comes back when the change of another one ends.
-  dialog.addEventListener('close', () => {
-    if (!editing) return;
-    editing = undefined;
-    form.reset();
-    dress();
-    [name.value, , description.value] = draft;
-    draft = undefined;
-  });
+  // The browser tells it a moment later, and the window may be there again for another task.
+  dialog.addEventListener('close', () => dialog.open || finish());
 
   return { open, edit };
 }

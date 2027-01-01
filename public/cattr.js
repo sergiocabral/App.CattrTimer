@@ -4,6 +4,8 @@ import { DAY, SECOND } from './time.js';
 
 const PATIENCE = 15 * SECOND;
 const GONE = ['interval_already_deleted', 'page_not_found'];
+/** How many records tell which tasks were the last ones in use. */
+const LATEST = 100;
 /** The own computer and the numbers of the local networks. */
 const PRIVATE = /^(localhost$|\[::1\]|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 /** The names that only exist inside a network. No public address ends like them. */
@@ -128,6 +130,7 @@ const toRecord = (record) => ({
   taskId: record.task_id,
   from: Date.parse(record.start_at),
   to: Date.parse(record.end_at),
+  ...(record.is_manual && { byHand: true }),
 });
 
 const toTask = ({ id, task_name, project, can }) => ({
@@ -168,14 +171,14 @@ export class Cattr {
 
   /**
    * The closed tasks assigned to the user, the last one to change first: `limit` of them, after the first `offset`.
-   * `words` is a piece of the name of the task or of its project, and `projectId` leaves one project only. `more`
+   * `words` is a piece of the name of the task or of its project, and `projectIds` leaves only some projects. `more`
    * tells that there are others after these.
    */
-  async closedTasks({ words, projectId, limit = 50, offset = 0 } = {}) {
+  async closedTasks({ words, projectIds, limit = 50, offset = 0 } = {}) {
     const where = {
       'users.id': ['=', [this.#userId]],
       'status.active': ['=', 0],
-      ...(projectId && { project_id: ['=', projectId] }),
+      ...(projectIds && { project_id: ['in', projectIds] }),
     };
     const tasks = await this.#call('tasks/list', {
       where,
@@ -207,15 +210,38 @@ export class Cattr {
     }
   }
 
+  #listById(ids) {
+    return this.#call('tasks/list', { where: { id: ['in', ids] }, with: ['project', 'can'] });
+  }
+
   /** Any tasks that the user may see, open or not. */
   async tasksById(ids) {
-    return (await this.#call('tasks/list', { where: { id: ['in', ids] }, with: ['project'] })).map(toTask);
+    return (await this.#listById(ids)).map(toTask);
+  }
+
+  /** The same, each one with its description. */
+  async describedTasks(ids) {
+    return (await this.#listById(ids)).map((task) => ({
+      ...toTask(task),
+      description: task.description ?? '',
+    }));
   }
 
   /** The projects where a task may be created. Cattr hides the ones that the user does not take part in. */
   async projects() {
     const projects = await this.#call('projects/list', { where: { source: ['=', 'internal'] } });
-    return projects.map(({ id, name }) => ({ id, name }));
+    return projects.map(({ id, name, group }) => ({ id, name, ...(group && { group }) }));
+  }
+
+  /** The groups of projects, each one after the group that it is in, which is its `parent`. */
+  async groups() {
+    try {
+      const groups = await this.#call('project-groups/list', {});
+      return groups.map(({ id, name, parent_id: parent }) => ({ id, name, ...(parent && { parent }) }));
+    } catch (error) {
+      if (error.kind !== 'refused') throw error;
+      return []; // Who may not see the groups still has the projects.
+    }
   }
 
   /** Stores an open task for the user. Cattr takes one without a status too, and then no list shows it. */
@@ -240,6 +266,7 @@ export class Cattr {
   /**
    * Changes a task and returns the status that it had. Cattr fails if the project does not come with the change, and
    * it forgets the priority and the due date that do not come: so they are read first and go back as they are.
+   * `change` receives the task as it was read.
    */
   async #change(id, change) {
     const task = await this.#show(id);
@@ -248,7 +275,7 @@ export class Cattr {
       project_id: task.project_id,
       priority_id: task.priority_id,
       ...(task.due_date && { due_date: task.due_date }),
-      ...change,
+      ...change(task),
     });
     return task.status_id;
   }
@@ -257,23 +284,27 @@ export class Cattr {
   async closeTask(id) {
     const status = await this.#firstStatus(0);
     if (!status) throw new CattrError('refused', { code: 'no-closed-status' });
-    return this.#change(id, { status_id: status });
+    return this.#change(id, () => ({ status_id: status }));
   }
 
   /** Opens a task again, with the status that it had or with the first open one of the panel. */
   async reopenTask(id, status) {
     const open = status ?? (await this.#firstStatus(1));
     if (!open) throw new CattrError('refused', { code: 'no-open-status' });
-    await this.#change(id, { status_id: open });
+    await this.#change(id, () => ({ status_id: open }));
   }
 
-  /** Changes what is given: the name, the project or the description, which Cattr does not accept empty. */
+  /**
+   * Changes what is given: the name, the project or the description, which Cattr does not accept empty. A function in
+   * the place of the description makes the new one from the one that is there.
+   */
   async editTask(id, { name, projectId, description }) {
-    await this.#change(id, {
+    const write = typeof description === 'function' ? description : () => description;
+    await this.#change(id, (task) => ({
       ...(name && { task_name: name }),
       ...(projectId && { project_id: projectId }),
-      ...(description && { description }),
-    });
+      ...(description && { description: write(task.description ?? '') }),
+    }));
   }
 
   /** Seconds of each task between two moments, without the records that cross one of them. */
@@ -311,8 +342,9 @@ export class Cattr {
     throw new CattrError('refused', { code: 'time-zone' });
   }
 
-  record(taskId, from, to) {
-    return this.#create(taskId, from, to);
+  /** With `byHand`, the panel shows it as time that nobody counted, and Cattr tells who may add it. */
+  record(taskId, from, to, byHand = false) {
+    return this.#create(taskId, from, to, byHand && { is_manual: true });
   }
 
   async #create(taskId, from, to, more) {
@@ -346,6 +378,17 @@ export class Cattr {
     const query = { where: { user_id: ['=', this.#userId] }, orderBy: ['start_at', 'desc'], limit: 1 };
     const [record] = await this.#call('time-intervals/list', query);
     return record && toRecord(record);
+  }
+
+  /** When each of the last tasks was in use, as the latest records tell: `[taskId, time]`. */
+  async uses() {
+    const query = { where: { user_id: ['=', this.#userId] }, orderBy: ['start_at', 'desc'], limit: LATEST };
+    const uses = new Map();
+    for (const record of await this.#call('time-intervals/list', query)) {
+      const { taskId, to } = toRecord(record);
+      uses.set(taskId, Math.max(to, uses.get(taskId) ?? 0));
+    }
+    return [...uses];
   }
 
   /**

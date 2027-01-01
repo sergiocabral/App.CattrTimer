@@ -17,7 +17,8 @@ test('every language has the same texts, with the same values', () => {
 test('the screens use texts that exist, and no text is left over', () => {
   const page = [...read('index.html').matchAll(/data-(?:text|label|hint)="(\w+)"/g)];
   const scripts = readdirSync(folder).filter((name) => name.endsWith('.js'));
-  const screens = scripts.map(read).filter((script) => script.includes("from './dom.js'"));
+  const isScreen = (name) => name === 'dom.js' || read(name).includes("from './dom.js'");
+  const screens = scripts.filter(isScreen).map(read);
   const code = screens.flatMap((script) => [...script.matchAll(/\btext\.(\w+)/g)]);
   const used = new Set([...page, ...code].map(([, key]) => key));
   assert.deepEqual([...used].sort(), Object.keys(languages.en).sort());

@@ -1,11 +1,14 @@
 import { CattrError } from './cattr.js';
-import { DAY, MINUTE, SECOND, splitByDay, startOfDay, subtract, toSecond } from './time.js';
+import { addNotes, hasNotes, removeNotes } from './description.js';
+import { DAY, MINUTE, SECOND, dayOf, splitByDay, startOfDay, subtract, toSecond } from './time.js';
 import { longest, sameName } from './words.js';
 
 /** Between the end of a record and a start whose mark fits after it. */
 const GAP = 3 * SECOND;
 /** A start may move a little after its click to find room for the mark. A stop clicked meanwhile counts for it. */
 const TOLERANCE = 5 * GAP;
+/** How many tasks it remembers the last use of. */
+const USES = 100;
 
 /** The mark that already does what a start asks for. */
 const doneBy = (marks, { taskId, at }) =>
@@ -13,6 +16,10 @@ const doneBy = (marks, { taskId, at }) =>
 
 /** A stop that waited for the connection does not end what another device started after it. */
 const covers = ({ at, since = 0 }, { startedAt }) => startedAt <= Math.max(at, since) + TOLERANCE;
+
+/** Whether a run left a record when it stopped. The time that someone added by hand may begin there too. */
+const isOver = ({ taskId, startedAt }, records) =>
+  records.some((record) => record.taskId === taskId && record.from === startedAt && !record.byHand);
 
 /** When the next clicks end the run of a start, if the server accepts one task at a time. */
 function endOf({ taskId }, next) {
@@ -54,7 +61,7 @@ export class Tracker extends EventTarget {
     return this.#store.get('tasks') ?? [];
   }
 
-  /** Tasks with time today that are not in the list anymore, closed in the panel for example. */
+  /** Tasks used in the last day that are not in the list anymore, closed in the panel for example. */
   get others() {
     return this.#store.get('others') ?? [];
   }
@@ -62,6 +69,16 @@ export class Tracker extends EventTarget {
   /** The projects that may receive a new task. */
   get projects() {
     return this.#store.get('projects') ?? [];
+  }
+
+  /** The groups of the projects, each one after the group that it is in, which is its `parent`. */
+  get groups() {
+    return this.#store.get('groups') ?? [];
+  }
+
+  /** When each task was last used, the most recent one first: `[taskId, time]`. */
+  get #uses() {
+    return this.#store.get('recent') ?? [];
   }
 
   /** Whether the server accepts tasks at the same time. Unknown until there is a record to ask about. */
@@ -112,13 +129,19 @@ export class Tracker extends EventTarget {
     return this.#clicks.length;
   }
 
-  /** The running tasks and the seconds of today, as if every click had already reached Cattr. */
+  /**
+   * The running tasks, the seconds of today and the last moment when each task was `used`, as if every click had
+   * already reached Cattr.
+   */
   state(now = this.#now()) {
     const today = startOfDay(now);
     const { marks, totals } = this.#reading;
     const { simultaneous } = this;
     const seconds = new Map(totals.day === today ? totals.seconds : []);
     const running = new Map();
+    const used = new Map(this.#uses);
+    const use = (taskId, time) => used.set(taskId, Math.max(time, used.get(taskId) ?? 0));
+    for (const taskId of seconds.keys()) use(taskId, today);
     const count = (taskId, from, to) => {
       const time = Math.floor((to - Math.max(from, today)) / SECOND);
       if (time > 0) seconds.set(taskId, (seconds.get(taskId) ?? 0) + time);
@@ -127,6 +150,7 @@ export class Tracker extends EventTarget {
       const run = running.get(click.taskId);
       if (!run || !covers(click, run)) return;
       if (!click.drop) count(click.taskId, run.startedAt, click.at);
+      use(click.taskId, click.at);
       running.delete(click.taskId);
     };
 
@@ -146,24 +170,50 @@ export class Tracker extends EventTarget {
       }
     }
     for (const [taskId, { startedAt }] of running) count(taskId, startedAt, now);
-    return { running, seconds, total: [...seconds.values()].reduce((sum, time) => sum + time, 0) };
+    for (const taskId of running.keys()) use(taskId, now);
+    return { running, seconds, used, total: [...seconds.values()].reduce((sum, time) => sum + time, 0) };
   }
 
-  /** Reads the list of tasks and all the rest. Returns whether everything came. */
+  /** Reads the list of tasks and all the rest. Returns whether the tasks and what is running came. */
   async load() {
     this.#listing = this.#attempt(async () => this.#store.set('tasks', await this.#cattr.tasks()));
+    const projects = this.loadProjects().catch(() => {}); // Without an answer, the ones from before are good.
     const [listed, synced] = await Promise.all([this.#listing, this.sync()]);
     // With an old reading, the question would be about a time that is not taken anymore.
     const asked = synced && (await this.#attempt(() => this.#askAboutOverlap()));
+    if (synced) await this.#readUses().catch(() => {});
+    await projects;
     this.online = listed && asked;
     this.#changed();
     return this.online;
   }
 
+  /** Reads the projects that may receive a new task, and their groups. */
   async loadProjects() {
-    const projects = await this.#insist(() => this.#cattr.projects());
+    const [projects, groups] = await this.#insist(() =>
+      Promise.all([this.#cattr.projects(), this.#cattr.groups()]),
+    );
     this.#store.set('projects', projects);
+    this.#store.set('groups', groups.length ? groups : undefined);
     return projects;
+  }
+
+  /** What the records tell is right, also about the ones that were deleted. What happened meanwhile goes on top. */
+  async #readUses() {
+    const asked = this.#now();
+    const uses = await this.#cattr.uses();
+    const later = this.#uses.filter(([, time]) => time >= asked);
+    this.#store.set('recent', uses);
+    this.#use(later);
+    await this.#nameOthers();
+  }
+
+  #use(uses) {
+    if (!uses.length) return;
+    const all = new Map(this.#uses);
+    for (const [taskId, time] of uses) all.set(taskId, Math.max(time, all.get(taskId) ?? 0));
+    const sorted = [...all].sort(([, a], [, b]) => b - a);
+    this.#store.set('recent', sorted.slice(0, USES));
   }
 
   /**
@@ -191,7 +241,7 @@ export class Tracker extends EventTarget {
   /** The closed task that a new one would repeat, open again. Who may not change it gets another one. */
   async #reopenTwin({ name, projectId }, isIt) {
     // Cattr looks for one piece of text, and the name may differ in its spaces and in its capital letters.
-    const query = { words: longest(name), projectId };
+    const query = { words: longest(name), projectIds: [projectId] };
     const { tasks } = await this.#insist(() => this.#cattr.closedTasks(query));
     const twin = tasks.find(isIt);
     if (!twin || twin.locked) return undefined;
@@ -221,15 +271,15 @@ export class Tracker extends EventTarget {
   async close(task) {
     const status = await this.#insist(() => this.#cattr.closeTask(task.id));
     const { id, name, project, projectId } = task;
-    const { running, seconds } = this.state();
+    const { running, used } = this.state();
     const runs = running.has(id);
     this.#keep(() => {
       this.#store.set(
         'tasks',
         this.tasks.filter((one) => one.id !== id),
       );
-      // With time today, it goes on in the list of today.
-      if (!runs && !seconds.get(id)) return;
+      // Used in the last day, it goes on among the recent ones.
+      if (!(used.get(id) > this.#now() - DAY)) return;
       const others = this.others.filter((one) => one.id !== id);
       this.#store.set('others', [...others, { id, name, project, projectId }]);
     });
@@ -253,6 +303,102 @@ export class Tracker extends EventTarget {
       if (this.others.length) this.#store.set('others', this.others.map(changed));
     });
     return changed(task);
+  }
+
+  /**
+   * Adds what the person did to the end of the description of a task, as Cattr has it at that moment. Returns what
+   * takes it out. With `again`, the answer to a first try did not come, and the note may be there already.
+   */
+  async note(task, words, again = false) {
+    const day = dayOf(this.#now());
+    const change = (description) => this.#insist(() => this.#cattr.editTask(task.id, { description }));
+    let added;
+    await change((before) => {
+      const noted = addNotes(before, words, day);
+      added = noted.added;
+      return again && hasNotes(before, added) ? before : noted.description;
+    });
+    return () => change((now) => removeNotes(now, added));
+  }
+
+  /**
+   * The time that the person has between two moments, in any task, with its `name` and `project`. What is running goes
+   * on, and has no end.
+   */
+  async taken(from, to) {
+    await this.#deliverAll();
+    const records = await this.#insist(() => this.#cattr.records(from, to));
+    for (const [taskId, { startedAt }] of this.state().running) {
+      if (startedAt <= to) records.push({ taskId, from: startedAt, to: Infinity });
+    }
+    const tasks = new Map([...this.others, ...this.tasks].map((task) => [task.id, task]));
+    const missing = new Set(records.map(({ taskId }) => taskId).filter((id) => !tasks.has(id)));
+    const found = missing.size ? await this.#insist(() => this.#cattr.tasksById([...missing])) : [];
+    for (const task of found) tasks.set(task.id, task);
+    return records.map((record) => {
+      const { name = `#${record.taskId}`, project = '' } = tasks.get(record.taskId) ?? {};
+      return { ...record, name, project };
+    });
+  }
+
+  /**
+   * Records time that nobody counted, as `{ from, to }` pieces: all of them or none. Returns what takes them out. What
+   * the task has by then is not recorded twice.
+   */
+  async addTime(taskId, pieces) {
+    await this.#deliverAll();
+    const stored = [];
+    // Another device may have started the task after the person chose the time. From there on, the run has it.
+    const { startedAt = Infinity } = this.state().running.get(taskId) ?? {};
+    const remove = async () => {
+      for (const id of stored) await this.#cattr.remove(id);
+    };
+    const showNow = () => this.sync().then((synced) => synced && this.#readUses().catch(() => {}));
+    try {
+      for (const { from, to } of pieces) {
+        for (const piece of splitByDay(from, Math.min(to, startedAt - GAP))) {
+          await this.#insist(() => this.#record(taskId, piece, { byHand: true, stored }));
+        }
+      }
+    } catch (error) {
+      await remove().catch(() => {});
+      throw error;
+    } finally {
+      showNow();
+    }
+    return async () => {
+      await this.#insist(remove);
+      showNow();
+    };
+  }
+
+  /**
+   * What the person did between two moments: the `records`, where what is running goes until now, which is `at`, and
+   * the `tasks` that they are about, with their descriptions.
+   */
+  async worked(from, to) {
+    // Without a click that is still on its way, the hours would be wrong.
+    if (!(await this.sync()) || this.waiting) throw new CattrError('offline');
+    const at = toSecond(this.#now());
+    const { running } = this.state();
+    const stored = await this.#insist(() => this.#cattr.records(from, to));
+    // Another device may have stopped a task a moment ago.
+    const going = [...running]
+      .map(([taskId, { startedAt }]) => ({ taskId, startedAt }))
+      .filter((run) => !isOver(run, stored));
+    const records = [
+      ...stored,
+      ...going.map(({ taskId, startedAt }) => ({ taskId, from: startedAt, to: at })),
+    ].filter((record) => record.from < to && record.to > from);
+    const ids = [...new Set(records.map(({ taskId }) => taskId))];
+    const tasks = ids.length ? await this.#insist(() => this.#cattr.describedTasks(ids)) : [];
+    return { records, tasks, at };
+  }
+
+  /** Until the clicks reach Cattr, it does not have the time of a run that they ended, which would seem free. */
+  async #deliverAll() {
+    if (this.waiting) await this.sync();
+    if (this.waiting) throw new CattrError('offline');
   }
 
   /** Puts a task in the list of the open ones. */
@@ -329,11 +475,15 @@ export class Tracker extends EventTarget {
     const later = this.#reading.at > at && this.#reading.at <= this.#now();
     const seconds = [...totals].filter(([, time]) => time > 0);
     if (!later) this.#store.set('reading', { at, marks, totals: { day, seconds } });
+    this.#use([
+      ...marks.map(({ taskId }) => [taskId, at]),
+      ...delivered.map(([, click]) => [click.taskId, click.at]),
+    ]);
 
     // Only now, with their result known in every window, the clicks can go.
     for (const [key] of delivered) this.#store.set(key);
     for (const [key] of own) if (!marks.some(({ id }) => key === `own.${id}`)) this.#store.set(key);
-    await this.#nameOthers(seconds.map(([taskId]) => taskId));
+    await this.#nameOthers();
     if (failure) throw failure;
   }
 
@@ -350,10 +500,9 @@ export class Tracker extends EventTarget {
     if (!marks.length) return marks;
     const starts = marks.map(({ startedAt }) => startedAt);
     const records = await this.#cattr.records(Math.min(...starts), Math.max(...starts));
-    const isOver = ({ taskId, startedAt }) =>
-      records.some((record) => record.taskId === taskId && record.from === startedAt);
-    for (const { id } of marks.filter(isOver)) await this.#cattr.remove(id).catch(() => {});
-    return marks.filter((mark) => !isOver(mark));
+    const over = marks.filter((mark) => isOver(mark, records));
+    for (const { id } of over) await this.#cattr.remove(id).catch(() => {});
+    return marks.filter((mark) => !over.includes(mark));
   }
 
   /**
@@ -388,12 +537,15 @@ export class Tracker extends EventTarget {
     }
   }
 
-  /** Finds out what the tasks with time today that are not in the list are called. */
-  async #nameOthers(withTime) {
+  /** Finds out what the tasks used in the last day that are not in the list are called. */
+  async #nameOthers() {
     await this.#listing;
     const open = new Set(this.tasks.map(({ id }) => id));
-    const others = this.others.filter(({ id }) => withTime.includes(id) && !open.has(id));
-    const missing = withTime.filter((id) => !open.has(id) && !others.some((task) => task.id === id));
+    const since = this.#now() - DAY;
+    const recent = [...this.state().used].filter(([id, time]) => time > since && !open.has(id));
+    const ids = recent.map(([id]) => id);
+    const others = this.others.filter(({ id }) => ids.includes(id));
+    const missing = ids.filter((id) => !others.some((task) => task.id === id));
     if (missing.length) {
       const found = await this.#cattr.tasksById(missing).catch((error) => {
         if (error.kind !== 'refused') throw error;
@@ -493,7 +645,7 @@ export class Tracker extends EventTarget {
   /** Whether a start reached Cattr in a first try. Another device may have stopped the task since then. */
   async #hasRecord(taskId, at) {
     const records = await this.#cattr.records(at, at + TOLERANCE);
-    return records.some((record) => record.taskId === taskId && record.from >= at);
+    return records.some((record) => record.taskId === taskId && record.from >= at && !record.byHand);
   }
 
   /**
@@ -571,10 +723,16 @@ export class Tracker extends EventTarget {
     await this.#cattr.remove(id);
   }
 
-  async #record(taskId, piece) {
+  /** The ids of the new records go to `stored`. */
+  async #record(taskId, piece, { byHand, stored = [] } = {}) {
+    const store = async ({ from, to }) => {
+      const record = await this.#cattr.record(taskId, from, to, byHand);
+      stored.push(record.id);
+      return record;
+    };
     let mine;
     try {
-      mine = await this.#cattr.record(taskId, piece.from, piece.to);
+      mine = await store(piece);
     } catch (error) {
       if (!error.overlaps) throw error;
     }
@@ -585,15 +743,16 @@ export class Tracker extends EventTarget {
     if (mine) {
       if (!same.length) return;
       await this.#cattr.remove(mine.id);
+      stored.pop();
     }
     const others = records.filter((record) => record.taskId !== taskId);
     for (const free of subtract(piece, same)) {
       try {
-        await this.#cattr.record(taskId, free.from, free.to);
+        await store(free);
       } catch (error) {
         if (!error.overlaps || !others.length) throw error;
         // This server accepts one task at a time, and another one has part of this time. The person has to know.
-        for (const rest of subtract(free, others)) await this.#cattr.record(taskId, rest.from, rest.to);
+        for (const rest of subtract(free, others)) await store(rest);
         for (const { from, to } of others) {
           const lost = { from: Math.max(from, free.from), to: Math.min(to, free.to) };
           // Changing from one task to the other takes this long on such a server.
