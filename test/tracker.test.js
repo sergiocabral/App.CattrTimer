@@ -989,6 +989,133 @@ test('the last use of a task comes from its records, from the clicks and from wh
   assert.deepEqual(tracker.others, [], 'one day later it is not recent anymore');
 });
 
+test('a note goes to the end of the description that Cattr has by then, and can be undone', async (t) => {
+  const { cattr, browser } = await setup(t);
+  const { tracker } = browser;
+  const [task, other] = cattr.tasks;
+  Object.assign(task, { description: 'Before', priority: 3, due: '2031-05-20' });
+  const undo = await tracker.note({ id: 1 }, 'One\nTwo');
+  assert.equal(task.description, 'Before\n- 2026-05-12: One\n- 2026-05-12: Two');
+  task.description += '\n- 2026-05-12: From the phone';
+  await undo();
+  assert.equal(task.description, 'Before\n- 2026-05-12: From the phone');
+  assert.deepEqual([task.priority, task.due], [3, '2031-05-20'], 'the rest of the task stays');
+
+  await (
+    await tracker.note({ id: 2 }, 'One')
+  )();
+  assert.equal(other.description, '<p><br></p>', 'Cattr does not take the description away');
+  cattr.managers = [];
+  await assert.rejects(tracker.note({ id: 1 }, 'No'), { code: 'authorization.forbidden' });
+});
+
+test('a note whose answer got lost is there only once', async (t) => {
+  const { cattr, browser } = await setup(t);
+  let lost = false;
+  cattr.trouble = (path) => (path === 'tasks/edit' && !lost ? ((lost = true), 'lose') : undefined);
+  await assert.rejects(browser.tracker.note({ id: 1 }, 'One'), { kind: 'offline' });
+  const undo = await browser.tracker.note({ id: 1 }, 'One', true);
+  assert.equal(cattr.tasks[0].description, '- 2026-05-12: One');
+  await browser.tracker.note({ id: 1 }, 'One');
+  assert.equal(
+    cattr.tasks[0].description,
+    '- 2026-05-12: One\n- 2026-05-12: One',
+    'the person may repeat it',
+  );
+  await undo();
+  assert.equal(cattr.tasks[0].description, '- 2026-05-12: One');
+});
+
+test('time by hand goes in around what the task already has, and comes out again', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  const at = (minutes) => clock.zero + minutes * 60 * SECOND;
+  cattr.records.push({ id: 90, task_id: 1, user_id: 2, from: at(-60), to: at(-50) });
+  cattr.records.push({ id: 91, task_id: 2, user_id: 2, from: at(-90), to: at(-30) });
+  await tracker.load();
+  const before = cattr.history(clock.zero);
+  const undo = await tracker.addTime(1, [{ from: at(-70), to: at(-40) }]);
+  await tracker.sync();
+  assert.deepEqual(cattr.history(clock.zero).slice(2), [
+    [1, -50 * 60 + 1, -40 * 60],
+    [1, -70 * 60, -60 * 60 - 1],
+  ]);
+  const hand = cattr.records.filter((record) => record.is_manual && !record.removed);
+  assert.equal(hand.length, 2, 'the panel tells it from the time that someone counted');
+  assert.equal(browser.seconds(1), 30 * 60 - 2, 'it shows right away');
+  await undo();
+  await tracker.sync();
+  assert.deepEqual(cattr.history(clock.zero), before);
+  assert.equal(browser.seconds(1), 10 * 60);
+
+  // Across midnight, each day has its piece.
+  const midnight = startOfDay(clock.zero);
+  await tracker.addTime(3, [{ from: midnight - 600 * SECOND, to: midnight + 600 * SECOND }]);
+  const pieces = cattr.history(midnight).filter(([task]) => task === 3);
+  assert.deepEqual(pieces, [
+    [3, 0, 600],
+    [3, -600, -1],
+  ]);
+  cattr.byHand = [];
+  await assert.rejects(tracker.addTime(3, [{ from: at(-20), to: at(-10) }]), {
+    code: 'authorization.forbidden',
+  });
+});
+
+test('time by hand goes in whole or not at all', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const at = (minutes) => clock.zero + minutes * 60 * SECOND;
+  const pieces = [-60, -40, -20].map((start) => ({ from: at(start), to: at(start + 10) }));
+  let stored = 0;
+  cattr.trouble = (path) => (path === 'time-intervals/create' && ++stored === 3 ? 500 : undefined);
+  await assert.rejects(browser.tracker.addTime(1, pieces), { kind: 'failed' });
+  assert.deepEqual(cattr.history(clock.zero), []);
+  cattr.trouble = () => undefined;
+  await browser.tracker.addTime(1, pieces);
+  assert.equal(cattr.history(clock.zero).length, 3);
+});
+
+test('what the person already has in a day comes with the names of the tasks', async (t) => {
+  const { cattr, clock, browser } = await setup(t);
+  const { tracker } = browser;
+  const at = (minutes) => clock.zero + minutes * 60 * SECOND;
+  cattr.records.push({ id: 90, task_id: 6, user_id: 2, from: at(-3000), to: at(-2990) });
+  cattr.records.push({ id: 91, task_id: 1, user_id: 2, from: at(-2995), to: at(-2980) });
+  cattr.records.push({ id: 92, task_id: 1, user_id: 3, from: at(-2995), to: at(-2980) });
+  const taken = async (from, to) =>
+    (await tracker.taken(at(from), at(to))).map(({ name, project, from: start, to: end }) => [
+      name,
+      project,
+      (start - clock.zero) / 60_000,
+      (end - clock.zero) / 60_000,
+    ]);
+  assert.deepEqual(await taken(-3010, -2970), [
+    ['Old closed task', 'Internal tools', -3000, -2990],
+    ['Review the checkout flow', 'Website', -2995, -2980],
+  ]);
+  await tracker.start(2);
+  clock.pass(600);
+  const running = (await taken(-5, 15)).filter(([, , from, to]) => to - from > 1);
+  assert.deepEqual(running, [['Write the API tests', 'Website', 0, Infinity]], 'it goes on');
+  assert.deepEqual(await taken(-20, -10), []);
+  cattr.trouble = () => 'drop';
+  await assert.rejects(tracker.taken(at(0), at(1)), { kind: 'offline' });
+});
+
+test('on a server with one task at a time, the time by hand leaves the other task alone', async (t) => {
+  const { cattr, clock, browser } = await setup(t, { simultaneous: false });
+  const at = (minutes) => clock.zero + minutes * 60 * SECOND;
+  cattr.records.push({ id: 91, task_id: 2, user_id: 2, from: at(-50), to: at(-40) });
+  const undo = await browser.tracker.addTime(1, [{ from: at(-60), to: at(-30) }]);
+  assert.deepEqual(cattr.history(clock.zero).slice(1), [
+    [1, -40 * 60 + 1, -30 * 60],
+    [1, -60 * 60, -50 * 60 - 1],
+  ]);
+  assert.deepEqual(browser.notices, [{ type: 'overlap', taskId: 1, from: at(-50), to: at(-40) }]);
+  await undo();
+  assert.equal(cattr.history(clock.zero).length, 1);
+});
+
 test('the projects come with their groups, and without them too', async (t) => {
   const { cattr, browser } = await setup(t);
   const { tracker } = browser;

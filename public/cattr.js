@@ -211,7 +211,8 @@ export class Cattr {
 
   /** Any tasks that the user may see, open or not. */
   async tasksById(ids) {
-    return (await this.#call('tasks/list', { where: { id: ['in', ids] }, with: ['project'] })).map(toTask);
+    const query = { where: { id: ['in', ids] }, with: ['project', 'can'] };
+    return (await this.#call('tasks/list', query)).map(toTask);
   }
 
   /** The projects where a task may be created. Cattr hides the ones that the user does not take part in. */
@@ -253,6 +254,7 @@ export class Cattr {
   /**
    * Changes a task and returns the status that it had. Cattr fails if the project does not come with the change, and
    * it forgets the priority and the due date that do not come: so they are read first and go back as they are.
+   * `change` receives the task as it was read.
    */
   async #change(id, change) {
     const task = await this.#show(id);
@@ -261,7 +263,7 @@ export class Cattr {
       project_id: task.project_id,
       priority_id: task.priority_id,
       ...(task.due_date && { due_date: task.due_date }),
-      ...change,
+      ...change(task),
     });
     return task.status_id;
   }
@@ -270,23 +272,27 @@ export class Cattr {
   async closeTask(id) {
     const status = await this.#firstStatus(0);
     if (!status) throw new CattrError('refused', { code: 'no-closed-status' });
-    return this.#change(id, { status_id: status });
+    return this.#change(id, () => ({ status_id: status }));
   }
 
   /** Opens a task again, with the status that it had or with the first open one of the panel. */
   async reopenTask(id, status) {
     const open = status ?? (await this.#firstStatus(1));
     if (!open) throw new CattrError('refused', { code: 'no-open-status' });
-    await this.#change(id, { status_id: open });
+    await this.#change(id, () => ({ status_id: open }));
   }
 
-  /** Changes what is given: the name, the project or the description, which Cattr does not accept empty. */
+  /**
+   * Changes what is given: the name, the project or the description, which Cattr does not accept empty. A function in
+   * the place of the description makes the new one from the one that is there.
+   */
   async editTask(id, { name, projectId, description }) {
-    await this.#change(id, {
+    const write = typeof description === 'function' ? description : () => description;
+    await this.#change(id, (task) => ({
       ...(name && { task_name: name }),
       ...(projectId && { project_id: projectId }),
-      ...(description && { description }),
-    });
+      ...(description && { description: write(task.description ?? '') }),
+    }));
   }
 
   /** Seconds of each task between two moments, without the records that cross one of them. */
@@ -324,8 +330,9 @@ export class Cattr {
     throw new CattrError('refused', { code: 'time-zone' });
   }
 
-  record(taskId, from, to) {
-    return this.#create(taskId, from, to);
+  /** With `byHand`, the panel shows it as time that nobody counted, and Cattr tells who may add it. */
+  record(taskId, from, to, byHand = false) {
+    return this.#create(taskId, from, to, byHand && { is_manual: true });
   }
 
   async #create(taskId, from, to, more) {

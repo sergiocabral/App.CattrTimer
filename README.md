@@ -25,6 +25,7 @@ Open [http://localhost:3000](http://localhost:3000) and sign in with the address
 - The filter leaves one project, or a group of projects with all that is inside it, and goes with you from one view to the other. What is running stays in sight anyway.
 - The switch beside the search, with a clock and a list, leads to the view of the tasks: there you close, reopen, edit and create them. It leads back too, and so does `Esc`.
 - The star keeps a task at the top of the list. The others come by project and by name.
+- Beside the star, one button writes a note in the task and the other adds time that nobody counted.
 - The button with the arrow opens the app in a small window. Chrome and Edge can also install it.
 - The settings have a light and a dark theme, and English and Portuguese.
 - What you do in one device shows up in the others within 10 seconds.
@@ -58,6 +59,19 @@ To run several, whoever manages the server has to change one validation rule. In
 
 **From then on, never run `php artisan cattr:intervals:dedupe`.** It deletes the records of a person that have the same start and the same end, even if they belong to different tasks.
 
+## Notes and time by hand
+
+**A note** says what you did. It goes to the end of the description of the task, with the day, as in `- 2027-01-31: Creating the containers`. Enter saves it. The window shows what is already there, and the pencil in the view of the tasks changes all of it.
+
+**To add time**, say the day, the start and the end. The buttons move the end by some minutes, and without a start they go back from now. Before you save, the window shows what goes in, and it never goes over other records:
+
+- What the task already has there stays as it is. Only the free time goes in, in as many parts as it takes.
+- If another task has time there, the window tells which one and asks whether to count in both or only the free time. On a server that runs one task at a time, only the free time goes in.
+
+For 20 seconds one click takes out the note or the time. After that, correct the description with the pencil, and the time in the Cattr panel, which shows the one added by hand in another color.
+
+Cattr only lets who manages the project write in its tasks. It lets administrators add time by hand, and the users with the option “Manual Time”.
+
 ## Looking after the tasks
 
 <picture>
@@ -69,7 +83,7 @@ The view of the tasks has the open ones, by project and by name, and the closed 
 
 - **Close** takes a task out of the timer. If it is running, it stops and its time is recorded. For 20 seconds one click undoes it.
 - **Reopen** brings a closed task back, and one click starts it.
-- The pencil changes the name, the project and the description. The priority, the due date and the people of the task stay as they are in Cattr.
+- The pencil changes the name, the project and the description. The priority, the due date and the people of the task stay as they are in Cattr. The form has no bold, colors or links: changing a description that has them takes them out, and the form warns you. A note leaves them there.
 - **New task** creates one in a project that already exists, the one of the filter if there is one. It is open and belongs to you, and Cattr decides in which projects you may do it. In the timer, writing a name in the search and pressing Enter does the same.
 
 The app does not repeat a task. If you already have one with the same name in the project, it uses that one, and reopens it if it is closed. A search of the timer that finds no open task shows the closed ones with those words.
@@ -120,7 +134,7 @@ The settings change the minutes, play the beeps and turn the check off. Then the
 8. Each click is worth the time of the device where you gave it. Keep their clocks right.
 9. After changing the time zone of the company in the panel, restart Cattr. Until then it answers with the wrong times, and the app does not start tasks.
 10. The page needs its server to open. Once open, it goes on without it.
-11. To correct a record, use the Cattr panel.
+11. To correct a record, use the Cattr panel. Here you can only add time, and undo it right after.
 
 ## Serving other people
 

@@ -14,6 +14,18 @@ export const { compare } = new Intl.Collator(language, { numeric: true, sensitiv
 /** The order of the tasks: the ones of a project together. */
 export const byProject = (a, b) => compare(a.project, b.project) || compare(a.name, b.name);
 
+/** How the person knows a task, in the middle of a phrase. */
+export const named = ({ name, project }) => `“${name}”${project ? ` (${project})` : ''}`;
+
+/** Why Cattr refused to change a task. */
+export const refusal = ({ code, reason }) =>
+  ({
+    'authorization.forbidden': text.mayNotChange,
+    'task-gone': text.taskGone,
+    'no-closed-status': text.noClosedStatus,
+    'no-open-status': text.noOpenStatus,
+  })[code] ?? reason;
+
 /** With the habits of the country, such as the hours in 12 or 24, even if the texts are in another language. */
 const locale = navigator.languages.find((tag) => tag.startsWith(language)) ?? language;
 const { hourCycle } = new Intl.DateTimeFormat(navigator.language, { timeStyle: 'short' }).resolvedOptions();
@@ -24,6 +36,23 @@ export function when(time, timeStyle = 'medium') {
   const options = { timeStyle, hourCycle, ...(!today && { dateStyle: 'medium' }) };
   return new Intl.DateTimeFormat(locale, options).format(time);
 }
+
+/** An hour, without the day. */
+export const hourOf = (time) =>
+  new Intl.DateTimeFormat(locale, { timeStyle: 'short', hourCycle }).format(time);
+
+/** A day in a few words: today, yesterday or its date, with the year if it is another one. */
+export function dayName(time) {
+  const now = Date.now();
+  const place = [0, -1].findIndex((days) => startOfDay(time) === startOfDay(now, days));
+  if (place >= 0) return [text.today, text.yesterday][place];
+  const year = new Date(time).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric';
+  const options = { weekday: 'short', day: 'numeric', month: 'short', year };
+  return new Intl.DateTimeFormat(locale, options).format(time);
+}
+
+/** One and another, in the language of the person. */
+export const listed = (items) => new Intl.ListFormat(language, { type: 'conjunction' }).format(items);
 
 /** Without a mouse it is a phone or a tablet. */
 export const hasMouse = () => matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
@@ -39,6 +68,18 @@ export function label(element, value) {
   if (element.title === value) return;
   element.title = value;
   element.setAttribute('aria-label', value);
+}
+
+const TAGS = 10;
+
+/** The color of a project, the same in every place where it shows up. */
+export const tagOf = (projectId = 0) => String(projectId % TAGS);
+
+/** The name of a task over its project, in the windows that are about it. */
+export function showTask(element, { name, project, projectId }) {
+  $('.name', element).textContent = name;
+  $('.project span', element).textContent = project;
+  $('.project i', element).dataset.tag = tagOf(projectId);
 }
 
 /** The chosen tab of the view that is on the screen, where the keyboard goes when what it was on leaves. */

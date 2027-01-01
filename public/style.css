@@ -199,8 +199,10 @@ button {
     color 0.12s;
 }
 
-button:disabled {
+button:disabled,
+.primary[aria-disabled='true'] {
   cursor: default;
+  opacity: 0.55;
 }
 
 button.primary {
@@ -1028,6 +1030,7 @@ dialog form {
 .body {
   display: grid;
   flex: 1;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-content: start;
   min-height: 0;
@@ -1068,6 +1071,7 @@ dialog form {
 
 .choice {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   align-items: center;
   padding: 3px;
@@ -1124,6 +1128,72 @@ dialog form {
   translate: 20px;
 }
 
+/* The task that the window is about. */
+.about .name {
+  font-weight: 600;
+}
+
+/* What the description already has. */
+.quote {
+  max-height: 34vh;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--raised);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.steps button {
+  flex: 1 0 auto;
+  padding: 0 9px;
+  font-size: 0.90625rem;
+}
+
+/* What is about to go in. */
+.seen {
+  display: grid;
+  gap: 12px;
+}
+
+#time-seen {
+  font-weight: 600;
+}
+
+#time-seen.problem {
+  color: var(--red-text);
+}
+
+#clash:empty {
+  display: none;
+}
+
+#clash {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--amber-pale);
+  overflow-wrap: anywhere;
+}
+
+#clash ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
 #alert {
   align-items: center;
   padding: 26px 24px 24px;
@@ -1175,6 +1245,28 @@ dialog form {
   }
 }
 
+/* Beside the buttons there is no room for the name of a task, which takes the line over them. */
+@media (width < 35em) {
+  #tasks li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+    gap: 0;
+    padding-block: 8px 6px;
+  }
+
+  #tasks li > div {
+    display: contents;
+  }
+
+  #tasks .name {
+    grid-column: 1 / -1;
+  }
+
+  #tasks .project {
+    margin: 0;
+  }
+}
+
 /* Beside the tabs there is no room for a name. What the filter shows has a line of its own, always in sight. */
 @media (width < 32em) {
   .tabs:has(.filter.chosen) {
@@ -1208,8 +1300,10 @@ dialog form {
   }
 
   .star,
+  .note,
+  .add,
   .edit {
-    width: 34px;
+    width: 36px;
   }
 
   .time,

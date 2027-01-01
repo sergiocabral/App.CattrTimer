@@ -21,6 +21,18 @@ const {
 let day;
 const at = (seconds) => day + (10 * 3600 + seconds) * SECOND;
 
+// Cattr takes 120 requests a minute from each person, and a whole run as a manager needs more.
+if (real) {
+  const { fetch } = globalThis;
+  const asked = [];
+  globalThis.fetch = async (...request) => {
+    while (Date.now() - (asked.at(-110) ?? 0) < 61 * SECOND)
+      await new Promise((next) => setTimeout(next, 250));
+    asked.push(Date.now());
+    return fetch(...request);
+  };
+}
+
 let fake;
 let server;
 let session;
@@ -254,10 +266,10 @@ test('a new task is open, belongs to the user and accepts records', async () => 
   assert.deepEqual([project.id, project.name], [first.projectId, first.project]);
   const task = { name: `Contract test ${Date.now()}`, projectId: project.id };
   const id = await cattr.createTask({ ...task, description: 'One line\nand another' });
-  const stored = { ...task, id, project: project.name };
+  const stored = { ...task, id, project: project.name, ...(first.locked && { locked: true }) };
   assert.deepEqual(
     (await cattr.tasks()).find((one) => one.id === id),
-    { ...stored, ...(first.locked && { locked: true }) },
+    stored,
   );
   assert.deepEqual(await cattr.tasksById([id]), [stored]);
   const mark = await cattr.mark(id, at(3000));
@@ -307,6 +319,14 @@ test('a task closes, opens again and changes with its priority and its due date'
   assert.deepEqual(await cattr.task(id), { ...task, name: `${name} again`, description: 'Kept' });
   await cattr.editTask(id, { description: 'One line\nand another' });
   assert.deepEqual(await kept(), [high, '2031-05-20', 'One line\nand another']);
+  // The editor of the panel writes HTML, and Cattr keeps what it receives.
+  const html = '<p>One <strong>line</strong> &amp; another</p><ul><li>- 1 &lt; 2</li></ul>';
+  for (const text of [html, 'One <b> & "two"\n- 2027-01-31: três', '<p><br></p>']) {
+    let before;
+    await cattr.editTask(id, { description: (now) => ((before = now), text) });
+    assert.ok(before);
+    assert.deepEqual(await kept(), [high, '2031-05-20', text]);
+  }
   await assert.rejects(cattr.editTask(id, { name: `${name} again`, projectId: 2 ** 30 }), {
     kind: 'refused',
     code: 'validation_failed',
@@ -325,8 +345,6 @@ test('a task closes, opens again and changes with its priority and its due date'
 
 test('a task that closes while it runs keeps its mark and accepts its hours', async (t) => {
   if (first.locked) return t.skip('this user does not manage the project');
-  // Cattr takes 120 requests a minute from each person, and a whole run as a manager needs more.
-  if (real) await new Promise((resolve) => setTimeout(resolve, 60 * SECOND));
   const id = await cattr.createTask({ name: `Contract running ${Date.now()}`, projectId: first.projectId });
   const mark = await cattr.mark(id, at(4000));
   await cattr.closeTask(id);
@@ -385,6 +403,22 @@ test('what a user may not change is told with the task', async () => {
     fake.managers = [2];
   }
   assert.equal((await cattr.task(first.id)).locked, first.locked);
+});
+
+test('time by hand is a record as the others, if the person may add it', async (t) => {
+  const hand = await cattr.record(first.id, at(5000), at(5600), true).catch((error) => error);
+  if (real && hand.code === 'authorization.forbidden') return t.skip('this user may not add time by hand');
+  assert.deepEqual([hand.taskId, hand.from, hand.to], [first.id, at(5000), at(5600)]);
+  assert.ok((await cattr.records(at(5000), at(5600))).some(({ id }) => id === hand.id));
+  const [record] = (
+    await ask('time-intervals/list', { where: { id: ['=', hand.id], user_id: ['=', session.user.id] } })
+  ).filter(({ id }) => id === hand.id);
+  assert.equal(Boolean(record.is_manual), true);
+  await cattr.remove(hand.id);
+  if (!fake) return;
+  fake.byHand = [];
+  await assert.rejects(cattr.record(first.id, at(5000), at(5600), true), { code: 'authorization.forbidden' });
+  fake.byHand = [2];
 });
 
 test('a refusal says why', async () => {

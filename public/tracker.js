@@ -1,5 +1,6 @@
 import { CattrError } from './cattr.js';
-import { DAY, MINUTE, SECOND, splitByDay, startOfDay, subtract, toSecond } from './time.js';
+import { addNotes, hasNotes, removeNotes } from './description.js';
+import { DAY, MINUTE, SECOND, dayOf, splitByDay, startOfDay, subtract, toSecond } from './time.js';
 import { longest, sameName } from './words.js';
 
 /** Between the end of a record and a start whose mark fits after it. */
@@ -298,6 +299,69 @@ export class Tracker extends EventTarget {
       if (this.others.length) this.#store.set('others', this.others.map(changed));
     });
     return changed(task);
+  }
+
+  /**
+   * Adds what the person did to the end of the description of a task, as Cattr has it at that moment. Returns what
+   * takes it out. With `again`, the answer to a first try did not come, and the note may be there already.
+   */
+  async note(task, words, again = false) {
+    const day = dayOf(this.#now());
+    const change = (description) => this.#insist(() => this.#cattr.editTask(task.id, { description }));
+    let added;
+    await change((before) => {
+      const noted = addNotes(before, words, day);
+      added = noted.added;
+      return again && hasNotes(before, added) ? before : noted.description;
+    });
+    return () => change((now) => removeNotes(now, added));
+  }
+
+  /**
+   * The time that the person has between two moments, in any task, with its `name` and `project`. What is running goes
+   * on, and has no end.
+   */
+  async taken(from, to) {
+    const records = await this.#insist(() => this.#cattr.records(from, to));
+    for (const [taskId, { startedAt }] of this.state().running) {
+      if (startedAt <= to) records.push({ taskId, from: startedAt, to: Infinity });
+    }
+    const tasks = new Map([...this.others, ...this.tasks].map((task) => [task.id, task]));
+    const missing = new Set(records.map(({ taskId }) => taskId).filter((id) => !tasks.has(id)));
+    const found = missing.size ? await this.#insist(() => this.#cattr.tasksById([...missing])) : [];
+    for (const task of found) tasks.set(task.id, task);
+    return records.map((record) => {
+      const { name = `#${record.taskId}`, project = '' } = tasks.get(record.taskId) ?? {};
+      return { ...record, name, project };
+    });
+  }
+
+  /**
+   * Records time that nobody counted, as `{ from, to }` pieces: all of them or none. Returns what takes them out. What
+   * the task has by then is not recorded twice.
+   */
+  async addTime(taskId, pieces) {
+    const stored = [];
+    const remove = async () => {
+      for (const id of stored) await this.#cattr.remove(id);
+    };
+    const showNow = () => this.sync().then((synced) => synced && this.#readUses().catch(() => {}));
+    try {
+      for (const { from, to } of pieces) {
+        for (const piece of splitByDay(from, to)) {
+          await this.#insist(() => this.#record(taskId, piece, { byHand: true, stored }));
+        }
+      }
+    } catch (error) {
+      await remove().catch(() => {});
+      throw error;
+    } finally {
+      showNow();
+    }
+    return async () => {
+      await this.#insist(remove);
+      showNow();
+    };
   }
 
   /** Puts a task in the list of the open ones. */
@@ -623,10 +687,16 @@ export class Tracker extends EventTarget {
     await this.#cattr.remove(id);
   }
 
-  async #record(taskId, piece) {
+  /** The ids of the new records go to `stored`. */
+  async #record(taskId, piece, { byHand, stored = [] } = {}) {
+    const store = async ({ from, to }) => {
+      const record = await this.#cattr.record(taskId, from, to, byHand);
+      stored.push(record.id);
+      return record;
+    };
     let mine;
     try {
-      mine = await this.#cattr.record(taskId, piece.from, piece.to);
+      mine = await store(piece);
     } catch (error) {
       if (!error.overlaps) throw error;
     }
@@ -637,15 +707,16 @@ export class Tracker extends EventTarget {
     if (mine) {
       if (!same.length) return;
       await this.#cattr.remove(mine.id);
+      stored.pop();
     }
     const others = records.filter((record) => record.taskId !== taskId);
     for (const free of subtract(piece, same)) {
       try {
-        await this.#cattr.record(taskId, free.from, free.to);
+        await store(free);
       } catch (error) {
         if (!error.overlaps || !others.length) throw error;
         // This server accepts one task at a time, and another one has part of this time. The person has to know.
-        for (const rest of subtract(free, others)) await this.#cattr.record(taskId, rest.from, rest.to);
+        for (const rest of subtract(free, others)) await store(rest);
         for (const { from, to } of others) {
           const lost = { from: Math.max(from, free.from), to: Math.min(to, free.to) };
           // Changing from one task to the other takes this long on such a server.

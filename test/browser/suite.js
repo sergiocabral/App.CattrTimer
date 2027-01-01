@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { after, before, describe, test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import * as playwright from 'playwright';
 import { createApp } from '../../src/server.js';
-import { startOfDay } from '../../public/time.js';
+import { dayOf, startOfDay, timeAt } from '../../public/time.js';
 import { startCattr } from '../cattr-server.js';
 
 const MINUTE = 60_000;
@@ -834,6 +836,320 @@ export function suite(engine) {
       ]);
     });
 
+    test('the form shows the description as text and keeps the format of the panel', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn();
+      const written =
+        '<p>Try <strong>all</strong> the cards</p><ul><li>2026-12-30: The expired one</li></ul>';
+      cattr.tasks[0].description = written;
+      const form = page.locator('#new-task');
+      const description = form.getByLabel('Description');
+      const warning = form.getByText('it loses the bold');
+      const edit = async (name) => {
+        await page.getByRole('button', { name: `Edit ${name}` }).click();
+        await page.waitForFunction(() => !document.querySelector('#task-description').disabled);
+      };
+      await page.click('#swap');
+      await edit('Review the checkout flow');
+      assert.equal(await description.inputValue(), 'Try all the cards\n- 2026-12-30: The expired one');
+      assert.equal(await warning.isVisible(), true);
+      await form.getByLabel('Name').fill('Review the checkout');
+      await form.getByRole('button', { name: 'Save' }).click();
+      await page.getByRole('button', { name: 'Close Review the checkout' }).waitFor();
+      assert.equal(cattr.tasks[0].description, written, 'what did not change stays as it was');
+
+      await edit('Review the checkout');
+      await description.fill('Try all the cards\n\n- 2026-12-30: The <expired> one\n- And a new one');
+      await form.getByRole('button', { name: 'Save' }).click();
+      await form.waitFor({ state: 'hidden' });
+      assert.equal(
+        cattr.tasks[0].description,
+        '<p>Try all the cards</p><p><br></p>' +
+          '<ul><li>2026-12-30: The &lt;expired&gt; one</li><li>And a new one</li></ul>',
+      );
+      await edit('Review the checkout');
+      assert.equal(await warning.isVisible(), false, 'nothing is left to lose');
+    });
+
+    test('a note goes to the end of the description with one key, and can be taken back', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      const [menu, api] = [cattr.tasks[2], cattr.tasks[1]];
+      menu.description = 'The button does not open it';
+      api.description = '<p>As the <em>panel</em> writes</p>';
+      const note = page.locator('#note');
+      const words = note.getByLabel('What did you do?');
+      const notice = page.locator('#notices section').filter({ hasText: 'Noted in' });
+      const open = async (name, before) => {
+        await page.getByRole('button', { name: `Add a note to ${name}` }).click();
+        await page.locator('#noted').getByText(before).waitFor();
+      };
+      const day = dayOf(Date.now());
+
+      await open('Fix the mobile menu', 'The button does not open it');
+      assert.deepEqual(lines([await note.locator('.about').innerText()]), ['Fix the mobile menu | Website']);
+      await page.keyboard.press('Enter');
+      assert.equal(await note.isVisible(), true, 'there is nothing to note');
+      await page.keyboard.type('Reading the styles');
+      await page.keyboard.press('Enter');
+      await notice.filter({ hasText: '“Fix the mobile menu” (Website).' }).waitFor();
+      assert.equal(await note.isVisible(), false);
+      assert.equal(menu.description, `The button does not open it\n- ${day}: Reading the styles`);
+      const focused = () => page.evaluate(() => document.activeElement.title);
+      assert.equal(await focused(), 'Add a note to Fix the mobile menu');
+
+      // The keyboard of a phone does not always say which key it was, and the first answer got lost.
+      await open('Fix the mobile menu', `- ${day}: Reading the styles`);
+      await words.fill('Moving the icon');
+      const enter = () =>
+        words.evaluate((element) => {
+          const init = { inputType: 'insertLineBreak', bubbles: true, cancelable: true };
+          element.dispatchEvent(new InputEvent('beforeinput', init));
+        });
+      cattr.trouble = (path) => (path === 'tasks/edit' ? 'lose' : undefined);
+      await enter();
+      await note.getByText('No answer from Cattr').waitFor();
+      assert.equal(await words.inputValue(), 'Moving the icon');
+      cattr.trouble = () => undefined;
+      await enter();
+      await note.waitFor({ state: 'hidden' });
+      const all = ['The button does not open it', 'Reading the styles', 'Moving the icon'];
+      const withDay = all.map((line, index) => (index ? `- ${day}: ${line}` : line));
+      assert.equal(menu.description, withDay.join('\n'), 'once');
+      await notice.getByRole('button', { name: 'Undo' }).click();
+      await until(() => menu.description, withDay.slice(0, 2).join('\n'));
+      assert.equal(await notice.count(), 0);
+
+      // What was being written waits for its task, and the panel finds its own format.
+      await open('Fix the mobile menu', 'Reading the styles');
+      await words.fill('Half of a phra');
+      await page.keyboard.press('Escape');
+      await open('Write the API tests', 'As the panel writes');
+      assert.equal(await words.inputValue(), '');
+      await words.pressSequentially('The sign-in');
+      await words.press('Shift+Enter');
+      await words.pressSequentially('The sign-out');
+      await note.getByRole('button', { name: 'Save' }).click();
+      await notice.filter({ hasText: '“Write the API tests”' }).waitFor();
+      assert.equal(
+        api.description,
+        `<p>As the <em>panel</em> writes</p><ul><li>${day}: The sign-in</li><li>${day}: The sign-out</li></ul>`,
+      );
+      await open('Fix the mobile menu', 'Reading the styles');
+      assert.equal(await words.inputValue(), 'Half of a phra');
+      await page.click('#note .close');
+      await open('Read the server logs', 'This task has no description yet.');
+    });
+
+    test('time that nobody counted goes in with a few clicks, and can be taken back', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      const today = startOfDay(Date.now());
+      const yesterday = startOfDay(today, -1);
+      const form = page.locator('#add-time');
+      const [start, end] = ['Start', 'End'].map((name) => form.getByLabel(name, { exact: true }));
+      const seen = page.locator('#time-seen');
+      const press = (name) => form.getByRole('button', { name, exact: true }).click();
+      const open = (name) => page.getByRole('button', { name: `Add time to ${name}` }).click();
+      const notice = page.locator('#notices section').filter({ hasText: 'added to' });
+      const undo = async () => {
+        await notice.getByRole('button', { name: 'Undo' }).click();
+        await until(() => cattr.history(0), []);
+      };
+
+      // A meeting of yesterday, at 13:00, for half an hour.
+      await open('Fix the mobile menu');
+      await seen.getByText('When did it start?').waitFor();
+      assert.equal(await form.locator('.primary').getAttribute('aria-disabled'), 'true');
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      await press('+30 min');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'time-start');
+      await start.fill('13:00');
+      await press('+30 min');
+      assert.match(await seen.innerText(), /^30 min, yesterday, from 1:00\sPM to 1:30\sPM\.$/);
+      await start.fill('14:15');
+      assert.equal(await end.inputValue(), '14:45', 'the end goes with the start');
+      await press('+1 h');
+      await press('−15 min');
+      assert.match(await seen.innerText(), /^1 h 15 min, yesterday, from 2:15\sPM to 3:30\sPM\.$/);
+      await press('Add');
+      await notice.filter({ hasText: '1 h 15 min added to “Fix the mobile menu” (Website).' }).waitFor();
+      const meeting = [3, 855 * 60, 930 * 60];
+      assert.deepEqual([cattr.history(yesterday), cattr.records[0].is_manual], [[meeting], true]);
+      assert.equal(await page.locator('#total').innerText(), '00:00:00');
+      await undo();
+
+      // Without a start, the minutes go back from now, or from the end.
+      await open('Read the server logs');
+      assert.deepEqual([await start.inputValue(), await end.inputValue()], ['', '']);
+      await press('+15 min');
+      await press('+30 min');
+      assert.match(await seen.innerText(), /^45 min, today, from 11:15\sAM to 12:00\sPM\.$/);
+      await page.keyboard.press('Escape');
+      await open('Read the server logs');
+      await end.fill('10:00');
+      await press('+30 min');
+      assert.match(await seen.innerText(), /^30 min, today, from 9:30\sAM to 10:00\sAM\.$/);
+      await press('Until now');
+      assert.match(await seen.innerText(), /^2 h 30 min, today, from 9:30\sAM to 12:00\sPM\.$/);
+      await start.press('Enter');
+      await page.locator('#total').filter({ hasText: '02:30:00' }).waitFor();
+      await undo();
+      await page.locator('#total').filter({ hasText: '00:00:00' }).waitFor();
+
+      // What has not come yet, and what ends in the next day.
+      await open('Read the server logs');
+      await start.fill('11:30');
+      await seen.getByText('When did it end?').waitFor();
+      await press('+1 h');
+      await seen.getByText('This time has not come yet.').waitFor();
+      await form.locator('.primary').click({ force: true });
+      assert.equal(await form.isVisible(), true);
+      await end.fill('11:00');
+      await seen.getByText('The end comes before the start.').waitFor();
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      await start.fill('23:30');
+      await end.fill('00:15');
+      assert.match(await seen.innerText(), /^45 min, yesterday, from 11:30\sPM to 12:15\sAM \(today\)\.$/);
+      await press('Add');
+      await notice.waitFor();
+      assert.deepEqual(cattr.history(today).toSorted(), [
+        [5, -30 * 60, -1],
+        [5, 0, 15 * 60],
+      ]);
+      await undo();
+
+      // Any other day.
+      await open('Read the server logs');
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      await form.getByRole('radio', { name: 'Another' }).check();
+      const date = form.locator('[name=date]');
+      assert.equal(await date.inputValue(), dayOf(yesterday));
+      await date.fill('');
+      await start.fill('08:00');
+      await press('+1 h');
+      await seen.getByText('Which day?').waitFor();
+      await date.fill('2026-03-05');
+      assert.match(await seen.innerText(), /^1 h, Thu, Mar 5.*, from 8:00\sAM to 9:00\sAM\.$/);
+      await press('Add');
+      await notice.waitFor();
+      assert.deepEqual(cattr.history(new Date(2026, 2, 5).getTime()), [[5, 8 * 3600, 9 * 3600]]);
+    });
+
+    test('the time added by hand goes around what the task has, and asks about the other ones', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      const yesterday = startOfDay(Date.now(), -1);
+      const at = (hours, minutes) => timeAt(yesterday, hours * 60 + minutes);
+      const record = (task_id, from, to) =>
+        cattr.records.push({ id: cattr.records.length + 1, task_id, user_id: 2, from, to });
+      record(3, at(13, 10), at(13, 20));
+      record(6, at(13, 25), at(13, 40));
+      const before = cattr.history(0).length;
+      const added = () =>
+        cattr
+          .history(0)
+          .slice(before)
+          .map(([task, from, to]) => [
+            task,
+            ...[from, to].map((time) => new Date(time * 1000).toLocaleTimeString('en-GB')),
+          ]);
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      const form = page.locator('#add-time');
+      const ask = async () => {
+        await page.getByRole('button', { name: 'Add time to Fix the mobile menu' }).click();
+        await form.getByRole('radio', { name: 'Yesterday' }).check();
+        await form.getByLabel('Start', { exact: true }).fill('13:00');
+        await form.getByRole('button', { name: '+30 min' }).click();
+      };
+      const seen = page.locator('#time-seen');
+      const actions = () => form.locator('.actions button:visible').allInnerTexts();
+      const notice = page.locator('#notices section').filter({ hasText: 'added to' });
+
+      await ask();
+      await page.locator('#clash').getByText('Another task has time there:').waitFor();
+      assert.match(
+        await seen.innerText(),
+        /^20 min, yesterday, in parts: 1:00\sPM–1:10\sPM and 1:20\sPM–1:30\sPM\. This task already has the rest\.$/,
+      );
+      assert.deepEqual(await page.locator('#clash li').allInnerTexts(), [
+        '“Old closed task” (Internal tools): 5 min',
+      ]);
+      assert.deepEqual(await actions(), ['Count in both', 'Only the free time (15 min)']);
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme });
+        await page.locator(`html[data-theme=${colorScheme}]`).waitFor();
+        assert.deepEqual(await page.evaluate(faintTexts), [], colorScheme);
+      }
+      await form.getByRole('button', { name: 'Only the free time' }).click();
+      await notice.filter({ hasText: '15 min added to “Fix the mobile menu”' }).waitFor();
+      assert.deepEqual(added(), [
+        [3, '13:00:00', '13:09:59'],
+        [3, '13:20:01', '13:24:59'],
+      ]);
+      await notice.getByRole('button', { name: 'Undo' }).click();
+      await until(added, []);
+
+      await ask();
+      await form.getByRole('button', { name: 'Count in both' }).click();
+      await notice.filter({ hasText: '20 min added to' }).waitFor();
+      assert.deepEqual(added(), [
+        [3, '13:00:00', '13:09:59'],
+        [3, '13:20:01', '13:30:00'],
+      ]);
+      await ask();
+      await seen.getByText('This task already has this time.').waitFor();
+      assert.deepEqual(await actions(), ['Add']);
+      assert.equal(await form.locator('.primary').getAttribute('aria-disabled'), 'true');
+    });
+
+    test('a server that runs one task at a time only takes the free time', async (t) => {
+      const { cattr, signedIn } = await setup(t, { simultaneous: false });
+      const yesterday = startOfDay(Date.now(), -1);
+      const [from, to] = [780, 800].map((minutes) => timeAt(yesterday, minutes));
+      cattr.records.push({ id: 1, task_id: 5, user_id: 2, from, to });
+      const { page } = await signedIn(DESKTOP, fromNoon);
+      await time(page, 'Read the server logs').click();
+      await settled(page);
+      await time(page, 'Write the API tests').click();
+      await page.getByRole('button', { name: 'Got it' }).first().click();
+      const form = page.locator('#add-time');
+      await page.getByRole('button', { name: 'Add time to Fix the mobile menu' }).click();
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      await form.getByLabel('Start', { exact: true }).fill('13:00');
+      await form.getByRole('button', { name: '+15 min' }).click();
+      const seen = page.locator('#time-seen');
+      await seen.getByText('runs one task at a time, and nothing is free there').waitFor();
+      await form.getByRole('button', { name: '+15 min' }).click();
+      assert.match(
+        await seen.innerText(),
+        /^10 min, yesterday, from 1:20\sPM to 1:30\sPM\. This server runs one task at a time/,
+      );
+      assert.deepEqual(await form.locator('.actions button:visible').allInnerTexts(), ['Add']);
+      await form.getByRole('button', { name: 'Add', exact: true }).click();
+      await page.locator('#notices section').filter({ hasText: '10 min added to' }).waitFor();
+    });
+
+    test('who may not write in a task or add time by hand hears why', async (t) => {
+      const { cattr, signedIn } = await setup(t);
+      cattr.managers = [];
+      cattr.byHand = [];
+      const { page } = await signedIn();
+      const pencil = page.getByRole('button', { name: /^Add a note to Fix the mobile menu/ });
+      assert.equal(await pencil.getAttribute('aria-disabled'), 'true');
+      await pencil.click({ force: true });
+      await page.locator('#notices .problem').getByText('only who manages the project').waitFor();
+      assert.equal(await page.locator('#note').isVisible(), false);
+
+      const form = page.locator('#add-time');
+      await page.getByRole('button', { name: 'Add time to Fix the mobile menu' }).click();
+      await form.getByRole('radio', { name: 'Yesterday' }).check();
+      await form.getByLabel('Start', { exact: true }).fill('13:00');
+      await form.getByRole('button', { name: '+30 min' }).click();
+      await form.getByRole('button', { name: 'Add', exact: true }).click();
+      await form.getByText('Your user may not add time by hand.').waitFor();
+      assert.equal(cattr.records.length, 0);
+    });
+
     test('a search of the timer offers the closed task before another one with its name', async (t) => {
       const { cattr, signedIn } = await setup(t);
       const { page } = await signedIn();
@@ -1037,6 +1353,11 @@ export function suite(engine) {
       await page.keyboard.press('Space');
       assert.equal((await page.locator('#tasks .name').allTextContents())[0], 'Write the API tests');
       assert.equal(await focused(), 'Keep Write the API tests at the top', 'the focus goes with the task');
+      for (const label of ['Add a note to', 'Add time to']) {
+        await page.getByRole('button', { name: `${label} Write the API tests` }).focus();
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await focused(), `${label} Read the server logs`);
+      }
     });
 
     test('a button that leaves or that has nothing else to do does not take the keyboard away', async (t) => {
@@ -1114,10 +1435,16 @@ export function suite(engine) {
           await page.selectOption('#task-filter', choice);
           assert.equal(await isApart('#tabs'), true, `the filter is not over the tabs at ${size}`);
         }
-        for (const place of ['#stop-all', '#tasks li:last-child .time', '#tasks li:first-child .time']) {
-          await page.locator(place).click({ trial: true });
+        for (const place of [
+          '#stop-all',
+          '#tasks li:last-child button:visible',
+          '#tasks li:first-child button:visible',
+        ]) {
+          for (const button of await page.locator(place).all()) await button.click({ trial: true });
         }
         for (const [button, dialog] of [
+          ['#tasks .note >> nth=0', '#note'],
+          ['#tasks .add >> nth=0', '#add-time'],
           ['#managed .offer button', '#new-task'],
           ['#managed .edit >> nth=0', '#new-task'],
           ['#open-settings', '#preferences'],
@@ -1139,9 +1466,17 @@ export function suite(engine) {
             continue;
           }
           await page.click(button);
-          for (const control of await page.locator(`${dialog} :is(button, select, a):visible`).all()) {
+          // What adds the time only answers when there is some.
+          if (dialog === '#add-time') await page.getByRole('button', { name: '+15 min' }).click();
+          for (const control of await page
+            .locator(`${dialog} :is(button, select, a, textarea, input):visible`)
+            .all()) {
             await control.click({ trial: true });
           }
+          const wide = await page
+            .locator(`${dialog} .body`)
+            .evaluate((body) => body.scrollWidth - body.clientWidth);
+          assert.equal(wide, 0, `nothing is out of ${dialog} at ${size}`);
           await page.click(`${dialog} .close`);
           if (dialog === '#new-task') await page.click('#swap');
         }
@@ -1626,6 +1961,12 @@ async function moveMouse(page) {
 /** Accepts the marks and refuses what a stop records. */
 const refuseRecords = (path, body) =>
   path === 'time-intervals/create' && !body.mouse_fill ? [403, 'authorization.forbidden'] : undefined;
+
+/** Waits until something in Cattr is as expected. */
+async function until(read, expected) {
+  for (let count = 0; count < 60 && !isDeepStrictEqual(read(), expected); count += 1) await setTimeout(50);
+  assert.deepEqual(read(), expected);
+}
 
 /** Waits until every click has reached Cattr. */
 const settled = (page) =>

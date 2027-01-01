@@ -1,9 +1,8 @@
-import { $, buttons, byProject, label, placeAfter, tabNow, text, write } from './dom.js';
+import { $, buttons, byProject, label, placeAfter, tabNow, tagOf, text, write } from './dom.js';
 import { hasWords, wordsOf } from './words.js';
 
 /** For this long after the last touch in the list, its rows stay where they are, or the next click would miss. */
 const STILL = 4000;
-const TAGS = 10;
 
 /**
  * The view that looks after the tasks: the open and the closed ones, to close, open again, change and create.
@@ -70,7 +69,7 @@ export function taskManager({
     element.classList.toggle('running', Boolean(task.run));
     element.classList.toggle('shut', Boolean(task.closed));
     element.ariaBusy = String(busy.has(task.id));
-    tag.dataset.tag = (task.projectId ?? 0) % TAGS;
+    tag.dataset.tag = tagOf(task.projectId);
     write(name, task.name);
     name.title = task.name;
     write(project, task.project);

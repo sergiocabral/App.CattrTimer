@@ -1,10 +1,9 @@
-import { $, buttons, byProject, label, placeAfter, text, when, write } from './dom.js';
+import { $, buttons, byProject, label, placeAfter, tagOf, text, when, write } from './dom.js';
 import { DAY, SECOND, clock } from './time.js';
 import { hasWords, wordsOf as toWords } from './words.js';
 
 /** For this long after the last touch in the list, its rows stay where they are, or the next click would miss. */
 const STILL = 4 * SECOND;
-const TAGS = 10;
 /** How many closed tasks the search shows before it sends to the view of the tasks. */
 const FOUND = 5;
 
@@ -25,7 +24,8 @@ const byUse = (a, b) => (b.run?.startedAt ?? 0) - (a.run?.startedAt ?? 0) || b.u
 /**
  * The tasks, with the tabs, the search, the filter and the stars. `memory` is where the chosen tab stays, `change`
  * shows everything again and `create` opens the form of a new task. `on` tells whether this view is the one on the
- * screen. A search that finds no open task shows the `closed` ones, to `reopen` one or to `manage` them all.
+ * screen. The buttons of a task open what writes a `note` and what adds time to it. A search that finds no open task
+ * shows the `closed` ones, to `reopen` one or to `manage` them all.
  */
 export function taskList({
   tracker,
@@ -35,6 +35,8 @@ export function taskList({
   on,
   change,
   create,
+  note,
+  addTime,
   closed,
   busy,
   reopen,
@@ -53,10 +55,10 @@ export function taskList({
     if (!rows.has(id)) {
       const element = $('#task').content.firstElementChild.cloneNode(true);
       const [name, , project, unseen] = element.querySelectorAll('span');
-      const [star, time] = element.querySelectorAll('button');
+      const [star, pencil, more, time] = element.querySelectorAll('button');
       const [tag, since] = [$('i', element), $('time', element)];
       element.dataset.id = id;
-      rows.set(id, { element, name, tag, project, since, unseen, star, time });
+      rows.set(id, { element, name, tag, project, since, unseen, star, pencil, more, time });
     }
     return rows.get(id);
   }
@@ -107,10 +109,11 @@ export function taskList({
   }
 
   function fill(task) {
-    const { element, name, tag, project, since, unseen, star, time } = row(task.id);
+    const { element, name, tag, project, since, unseen, star, pencil, more, time } = row(task.id);
     const minutes = Math.floor(task.seconds / 60);
+    rows.get(task.id).task = task;
     element.classList.toggle('running', Boolean(task.run));
-    tag.dataset.tag = (task.projectId ?? 0) % TAGS;
+    tag.dataset.tag = tagOf(task.projectId);
     write(name, task.name);
     name.title = task.name;
     write(project, task.project);
@@ -120,6 +123,9 @@ export function taskList({
     label(time, task.run ? text.stop(task.name) : text.start(task.name));
     label(star, text.star(task.name));
     star.ariaPressed = String(task.starred);
+    label(pencil, text.note(task.name) + (task.locked ? ` ${text.mayNotChange}` : ''));
+    pencil.ariaDisabled = String(Boolean(task.locked));
+    label(more, text.addTime(task.name));
   }
 
   /** Changes the rows without taking the keyboard from where it is. */
@@ -249,11 +255,14 @@ export function taskList({
     const clicked = target.closest('button');
     if (!clicked) return;
     const id = Number(clicked.closest('li').dataset.id);
-    if (clicked.classList.contains('time')) {
+    const is = (name) => clicked.classList.contains(name);
+    if (is('time')) {
       if (tracker.state().running.has(id)) tracker.stop([id]);
       else tracker.start(id);
       return;
     }
+    if (is('note')) return note(rows.get(id).task);
+    if (is('add')) return addTime(rows.get(id).task);
     const stars = store.get('stars') ?? [];
     store.set('stars', stars.includes(id) ? stars.filter((star) => star !== id) : [...stars, id]);
     rearrange();
@@ -274,12 +283,8 @@ export function taskList({
       rearrange();
       search.focus();
     } else if (target === search || list.contains(target) || empty.contains(target)) {
-      const next = placeAfter(
-        event,
-        search,
-        [list, empty],
-        target.closest('.star') ? '.star' : '.time, .act',
-      );
+      const column = ['.star', '.note', '.add'].find((kind) => target.closest(kind)) ?? '.time, .act';
+      const next = placeAfter(event, search, [list, empty], column);
       const words = key === 'Enter' && target === search && search.value.trim();
       if (next || words) event.preventDefault();
       if (next) next.focus();

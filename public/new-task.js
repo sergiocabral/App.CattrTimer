@@ -1,4 +1,5 @@
-import { $, text } from './dom.js';
+import { inFormatOf, isRich, readable } from './description.js';
+import { $, refusal, text } from './dom.js';
 import { projectOptions } from './filter.js';
 
 /**
@@ -11,16 +12,18 @@ export function newTaskForm({ tracker, store, filter, done, changed }) {
   const form = $('form', dialog);
   const { task: name, project, description } = form.elements;
   const say = (message) => ($('.error', form).textContent = message);
+  const warning = $('#task-format');
   /** The task that the form changes, as Cattr has it, and what was being written for a new one. */
   let editing;
   let draft;
 
   function explain(error) {
-    if (error.code === 'task-gone') return text.taskGone;
     if (error.kind !== 'refused') return editing ? text.notSaved : text.notCreated;
-    if (error.code !== 'authorization.forbidden') return error.reason;
-    return editing ? text.mayNotChange : text.mayNotCreate;
+    return !editing && error.code === 'authorization.forbidden' ? text.mayNotCreate : refusal(error);
   }
+
+  /** The description may have a note for each day, and all of it has to be at hand. */
+  const fit = () => (description.rows = Math.min(Math.max(2, description.value.split('\n').length), 12));
 
   function dress() {
     $('h2', dialog).textContent = editing ? text.editTask : text.newTask;
@@ -29,6 +32,8 @@ export function newTaskForm({ tracker, store, filter, done, changed }) {
     }
     description.disabled = false;
     description.placeholder = '';
+    warning.hidden = true;
+    fit();
   }
 
   function showProjects(projects, empty, own = project.value || usual()) {
@@ -69,10 +74,13 @@ export function newTaskForm({ tracker, store, filter, done, changed }) {
     try {
       const now = await tracker.describe(task.id);
       if (editing?.id !== task.id) return;
-      editing.description = now.description;
-      description.value = now.description;
+      editing.stored = now.description;
+      editing.description = readable(now.description);
+      description.value = editing.description;
       description.disabled = false;
       description.placeholder = '';
+      warning.hidden = !isRich(now.description);
+      fit();
     } catch (error) {
       if (editing?.id === task.id) say(error.kind === 'refused' ? explain(error) : text.notRead);
     }
@@ -88,7 +96,7 @@ export function newTaskForm({ tracker, store, filter, done, changed }) {
         say(text.emptyDescription);
         return description.focus();
       }
-      change.description = task.description;
+      change.description = inFormatOf(editing.stored, task.description);
     }
     const now = Object.keys(change).length ? await tracker.edit(editing, change) : editing;
     dialog.close();

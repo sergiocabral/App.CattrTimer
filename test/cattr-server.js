@@ -21,6 +21,8 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
     closedProjects: [],
     /** Who manages the projects. In Cattr, only they change a task that is there. */
     managers: [2],
+    /** Who may add time by hand. */
+    byHand: [2],
     statuses: [
       { id: 1, name: 'Open', active: true, order: 1 },
       { id: 2, name: 'Closed', active: false, order: 2 },
@@ -68,6 +70,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       activity_fill: record.activity_fill ?? null,
       mouse_fill: record.mouse_fill ?? null,
       keyboard_fill: record.keyboard_fill ?? null,
+      is_manual: Boolean(record.is_manual),
       ...(relations?.includes('task.project') && {
         task: showTask(task),
       }),
@@ -248,6 +251,7 @@ export async function startCattr({ simultaneous = true, port = 0 } = {}) {
       if (taken && trouble !== 'race') fields.end_at = ['The time for this interval already exists.'];
       if (body.activity_fill > 100) fields.activity_fill = ['The activity fill must be between 0 and 100.'];
       if (Object.keys(fields).length) return invalid(fields);
+      if (body.is_manual && !cattr.byHand.includes(userId)) return forbidden;
       const record = { ...body, id: cattr.records.length + 1, user_id: userId, from, to };
       cattr.records.push(record);
       return [200, show(record)];
